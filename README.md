@@ -1,4 +1,4 @@
-# Astro eye: hunting odd things in Roman Space Telescope images on a Raspberry Pi 4B
+# Astro eye: hunting odd things in Nancy Grace Roman Space Telescope images on a Raspberry Pi 4B
 
 Version 0.5: autonomous mode (every public Roman image, re-checked every 3 days). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images,
 **not yet on real Roman data or on a real Pi** (see "What is a guess").
