@@ -3,6 +3,7 @@
   python -m astroeye scan FILE [FILE ...]           find odd objects in local images
   python -m astroeye diff NEW REF                   transients between two epochs (same grid)
   python -m astroeye mast --target "M 42"           search MAST and scan results, streaming
+  python -m astroeye plan FILE                      show how it would split FILE on this machine
   python -m astroeye status                         Pi temperature / RAM check
 """
 import argparse
@@ -14,10 +15,17 @@ from . import guard
 
 def _common(p):
     p.add_argument("-o", "--out", default="results", help="output folder (small files only)")
-    p.add_argument("--tile", type=int, default=1024)
+    p.add_argument("--max-ram", type=float, default=90,
+                   help="never let total system RAM use go above this %% (default 90)")
+    p.add_argument("--max-cpu", type=float, default=90,
+                   help="CPU share to use, sets the worker count (default 90%% -> 3 of 4 cores)")
+    p.add_argument("--sector", type=int, help="sector side in px (default: as big as RAM allows)")
+    p.add_argument("--tile", type=int, help="tile side in px (default: auto)")
     p.add_argument("--overlap", type=int, default=64)
-    p.add_argument("-j", "--workers", type=int, default=2,
-                   help="parallel tile workers; 2-3 is the sweet spot on a Pi 4B")
+    p.add_argument("-j", "--workers", type=int, help="parallel workers (default: auto)")
+    p.add_argument("--pretend-ram-mb", type=float,
+                   help="plan as if the machine had this much RAM (e.g. 8000 to rehearse a Pi)")
+    p.add_argument("--no-resume", action="store_true", help="redo sectors already done")
     p.add_argument("--nsigma", type=float, default=5.0)
     p.add_argument("--min-area", type=int, default=5)
     p.add_argument("--top", type=int, default=30, help="how many candidates get cutout PNGs")
@@ -25,8 +33,10 @@ def _common(p):
 
 
 def _kw(a):
-    return dict(tile=a.tile, overlap=a.overlap, workers=a.workers, nsigma=a.nsigma,
-                min_area=a.min_area, top=a.top, hot_c=a.hot)
+    return dict(tile=a.tile, sector=a.sector, overlap=a.overlap, workers=a.workers,
+                nsigma=a.nsigma, min_area=a.min_area, top=a.top, hot_c=a.hot,
+                max_ram=a.max_ram / 100, max_cpu=a.max_cpu / 100, total_mb=a.pretend_ram_mb,
+                resume=not a.no_resume)
 
 
 def main(argv=None):
@@ -42,14 +52,28 @@ def main(argv=None):
     m.add_argument("--suffix", default="_cal.asdf")
     m.add_argument("--download", action="store_true", help="copy to RAM disk first instead of remote reads")
     sub.add_parser("status")
+    pl = sub.add_parser("plan", help="show the sector/tile plan for a file without running")
+    pl.add_argument("file"); _common(pl)
     a = ap.parse_args(argv)
 
-    from .io import open_image, open_remote_roman
+    from .io import open_any as open_image, open_remote_roman
     from .pipeline import run
     guard.be_nice()
 
     if a.cmd == "status":
         print(f"CPU temp: {guard.cpu_temp_c()} C   RAM available: {guard.mem_available_mb():.0f} MB")
+        return 0
+    if a.cmd == "plan":
+        import numpy as np
+        from . import budget
+        from .io import read_window
+        with open_image(a.file) as img:
+            cy, cx = img.shape[0] // 2, img.shape[1] // 2
+            h = min(512, cy, cx)
+            bpp = budget.calibrate_bytes_per_px(np.nan_to_num(read_window(img, cy - h, cy + h, cx - h, cx + h)))
+            p = budget.make_plan(img.shape, bpp, a.max_ram / 100, a.max_cpu / 100, a.workers,
+                                 a.tile, a.sector, a.overlap, total_mb=a.pretend_ram_mb)
+            print(p.describe(img.shape), f"(measured {bpp:.0f} bytes/pixel)")
         return 0
     if a.cmd == "scan":
         for f in a.files:

@@ -20,10 +20,18 @@ class Image:
     meta: dict = field(default_factory=dict)
     name: str = ""
     _closer: object = None
+    _shape: tuple = None
 
     @property
     def shape(self):
-        return tuple(self.data.shape[-2:])
+        return self._shape or tuple(self.data.shape[-2:])
+
+    @property
+    def windowed(self):
+        """True if a window can be read without loading the whole array."""
+        d = self.data
+        return isinstance(d, np.memmap) or isinstance(getattr(d, "base", None), np.memmap) \
+            or type(d).__name__ == "Section"
 
     def close(self):
         if self._closer is not None:
@@ -100,6 +108,25 @@ def open_remote_roman(uri, mission="roman_wfi"):
     mm = MastMissions(mission=mission)
     af = mm.get_product(uri, lazy_load=True)
     return open_asdf_obj(af, name=uri)
+
+
+def open_any(path_or_url):
+    """Local file, http(s):// or s3:// FITS (read by sections, never whole)."""
+    p = str(path_or_url)
+    if p.startswith(("http://", "https://", "s3://")) and p.endswith((".fits", ".fits.gz", ".fz")):
+        from astropy.io import fits
+        hdul = fits.open(p, use_fsspec=True, lazy_load_hdus=True,
+                         fsspec_kwargs={"anon": True} if p.startswith("s3://") else None)
+        hdu = next(h for h in hdul if h.header.get("NAXIS", 0) >= 2)
+        # .section reads only the requested rows/columns over the network
+        return Image(data=hdu.section, meta={}, name=p, _closer=hdul,
+                     _shape=(hdu.header["NAXIS2"], hdu.header["NAXIS1"]))
+    return open_image(p)
+
+
+def read_window(img, y0, y1, x0, x1):
+    """One sector/tile as float32 with bad pixels (dq != 0) set to NaN."""
+    return tile_view(img, y0, y1, x0, x1)
 
 
 def tile_view(img, y0, y1, x0, x1):

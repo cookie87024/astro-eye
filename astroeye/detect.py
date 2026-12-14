@@ -95,11 +95,11 @@ def find_objects(tile, y0, x0, core, nsigma=5.0, min_area=5, smooth=1.0, signed=
         own = (gy >= cy0) & (gy < cy1) & (gx >= cx0) & (gx < cx1)
         if not own.any():
             continue
-        asym, blendiness, npeaks, ncores = asymmetry(s * resid, labels, idx, np.column_stack([cy, cx]), area, own,
+        asym, blendiness, npeaks, ncores, cover, gini, cover_flux = asymmetry(s * resid, labels, idx, np.column_stack([cy, cx]), area, own,
                                                  smooth_img=s * det)
         r = dict(y=gy, x=gx, area=area, flux=flux, peak=peak, peak_snr=peak / sig,
                  a=a, b=b, theta=theta, elong=a / b, sharpness=peak / flux,
-                 offset=offset, asym=asym, blendiness=blendiness, npeaks=npeaks, ncores=ncores, centre_on=centre_on, sign=np.full(idx.size, s))
+                 offset=offset, asym=asym, blendiness=blendiness, npeaks=npeaks, ncores=ncores, cover=cover, gini=gini, cover_flux=cover_flux, centre_on=centre_on, sign=np.full(idx.size, s))
         out.append({k: np.asarray(v)[own] for k, v in r.items()})
     if not out:
         return None
@@ -143,6 +143,9 @@ def asymmetry(resid, labels, idx, ppos, area, own, min_area=30, half_max=60, smo
     compact = np.zeros(idx.size, np.float32)
     npeaks = np.ones(idx.size, np.int16)
     ncores = np.ones(idx.size, np.int16)
+    cover = np.zeros(idx.size, np.float32)
+    gini = np.zeros(idx.size, np.float32)
+    cover_flux = np.zeros(idx.size, np.float32)
     ny, nx = resid.shape
     for k in np.flatnonzero(own & (area >= min_area)):
         py, px = int(round(ppos[k, 0])), int(round(ppos[k, 1]))
@@ -158,6 +161,7 @@ def asymmetry(resid, labels, idx, ppos, area, own, min_area=30, half_max=60, smo
             continue
         cut = resid[py - h:py + h + 1, px - h:px + h + 1]
         m = labels[py - h:py + h + 1, px - h:px + h + 1] == idx[k]
+        m0 = m
         m = m | m[::-1, ::-1]
         if smooth_img is not None:
             sm = smooth_img[py - h:py + h + 1, px - h:px + h + 1]
@@ -180,10 +184,35 @@ def asymmetry(resid, labels, idx, ppos, area, own, min_area=30, half_max=60, smo
             out[k] = np.abs(d).sum() / (2 * tot)
             # Where does the asymmetry live? If most of it sits in one 5x5 spot,
             # it is just a neighbouring star (a blend), not a tail or arc.
+            # Angular coverage around the centre: a ring or big arc spreads its
+            # light over most directions, two touching stars over only a few.
+            # Measured around the object's geometric centre (not its light
+            # centre, which one bright star on the arc would drag), with
+            # sqrt(flux) weights so a bright star cannot dominate either.
+            yy, xx = np.nonzero(m0 & (im > 0))
+            gy, gx = yy.mean(), xx.mean()
+            ang = np.arctan2(yy - gy, xx - gx)
+            r = np.hypot(yy - gy, xx - gx)
+            wts = np.sqrt(im[yy, xx]) * (r > 1.5)
+            if wts.sum() > 0:
+                hist, _ = np.histogram(ang, bins=16, range=(-np.pi, np.pi), weights=wts)
+                cover[k] = (hist > 0.3 * wts.sum() / 16).mean()
+            # same, but around the light centre with plain flux weights
+            ang2 = np.arctan2(yy - h - dy, xx - h - dx)
+            w2 = im[yy, xx] * (np.hypot(yy - h - dy, xx - h - dx) > 1.5)
+            if w2.sum() > 0:
+                hist, _ = np.histogram(ang2, bins=16, range=(-np.pi, np.pi), weights=w2)
+                cover_flux[k] = (hist > 0.3 * w2.sum() / 16).mean()
+            # Gini of the object's pixel values (Lotz+2004): high when light sits
+            # in a few bright spots (stars), low when spread smoothly (arcs, discs).
+            v = np.sort(cut[labels[py - h:py + h + 1, px - h:px + h + 1] == idx[k]].clip(0, None))
+            if v.size > 1 and v.sum() > 0:
+                i1 = np.arange(1, v.size + 1)
+                gini[k] = ((2 * i1 - v.size - 1) * v).sum() / (v.mean() * v.size * (v.size - 1))
             pos = np.clip(d, 0, None)
             if pos.sum() > 0:
                 compact[k] = ndi.uniform_filter(pos, 5, mode="constant").max() * 25 / pos.sum()
-    return out, compact, npeaks, ncores
+    return out, compact, npeaks, ncores, cover, gini, cover_flux
 
 
 def feature_matrix(cat):

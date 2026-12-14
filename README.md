@@ -1,6 +1,6 @@
 # Astro eye: hunting odd things in Roman Space Telescope images on a Raspberry Pi 4B
 
-Version 0.1, a first working version. Tested on synthetic Roman-style images,
+Version 0.2: full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images,
 **not yet on real Roman data or on a real Pi** (see "What is a guess").
 
 ## The data (as of Dec 2026)
@@ -17,15 +17,55 @@ Version 0.1, a first working version. Tested on synthetic Roman-style images,
 - Simulated Roman images (OpenUniverse 2024) are free on AWS:
   `aws s3 ls --no-sign-request s3://nasa-irsa-simulations/openuniverse2024/roman/`
 
+## Full resolution, one sector at a time
+
+Nothing is ever downsampled for the search (only the overview picture is).
+Big images are cut into **sectors**; each sector is read at full resolution,
+its **tiles** are analysed in parallel by all workers, the sector is scored,
+its best candidates and cutouts are saved, and it is freed before the next one.
+At the end all sectors' candidates are ranked together.
+
+**How big is a sector?** The program works it out on the machine it runs on:
+
+1. It analyses one 1024x1024 sample and measures the real memory cost
+   (about 77 bytes per pixel, all temporary arrays included).
+2. It takes the RAM cap (default **90% of total RAM**), subtracts what other
+   programs already use, and picks the biggest tile size that keeps all
+   workers under 40% of what is left.
+3. The rest goes to the sector, balanced so there are no thin slivers.
+4. Workers = 90% of CPU cores (3 of 4 on a Pi 4B, so the Pi stays responsive).
+
+`python -m astroeye plan FILE` shows the plan without running. Examples for a
+20000x20000 image (measured here):
+
+| Machine RAM | Workers | Tile | Sector | Sectors |
+|---|---|---|---|---|
+| 8 GB (Pi 4B) | 3 | 3072 px | 10000 px | 4 |
+| 4 GB | 3 | 2048 px | 10000 px | 4 |
+| 2 GB | 3 | 1536 px | 6667 px | 9 |
+
+**While it runs**, before every tile starts it checks system RAM and CPU temperature:
+above the RAM cap it waits for running tiles to finish; above 75 C it pauses until 65 C.
+
+**Crash-safe:** every finished sector is saved. Re-run the same command after
+a crash or power cut and it continues where it stopped.
+
+Knobs: `--max-ram 90` (percent), `--max-cpu 90`, `--sector`, `--tile`, `-j`,
+`--pretend-ram-mb 8000` (rehearse a smaller machine), `--no-resume`.
+
+**Why not the GPU?** The Pi 4's VideoCore VI has no usable compute path from Python
+(no CUDA/OpenCL for it), so numpy/scipy on the 4 ARM cores is the fastest option.
+**Bigger sectors are not faster**: the CPU is the bottleneck, so extra RAM goes to
+larger tiles (fewer edge effects) rather than to idle buffers.
+
 ## How it stays kind to the Pi
 
 | Problem | What the code does |
 |---|---|
-| Huge data volume | Opens Roman files **remotely** (HTTP range reads through astroquery). Only header + `data` + `dq` arrays are fetched; error/variance arrays are skipped. Nothing big touches the SD card. |
-| SD card wear | Only results are written: one small SQLite file + ~30 PNG cutouts per image. `--download` mode uses `/dev/shm` (RAM disk) and deletes each file right after. |
-| RAM | Image is decompressed once (~70-100 MB), then processed in 1024 px tiles (~5 MB each). Workers are forked so they **share** the image. Measured peak: ~280 MB for an L2 file, ~360 MB for a two-image difference. |
-| Heat | Checks the CPU temperature between tiles; pauses above 75 C until it is back to 65 C (Pi 4B throttles itself at 80 C). Runs at low CPU and IO priority. |
-| CPU | 2 workers by default (`-j`), leaving cores free for the OS and network. |
+| Huge data volume | Roman files are read **remotely** (HTTP range reads through astroquery); remote FITS by sections. Only `data` + `dq` are fetched. Nothing big touches the SD card. |
+| SD card wear | Only results are written: one SQLite file, cutout PNGs, a small overview. |
+| Compressed files | Roman ASDF arrays are lz4-compressed and must be decompressed whole (67 MB for an L2 detector, 100 MB for an L3 skycell). Uncompressed FITS/ASDF are memory-mapped and read per sector. |
+| Heat | Pauses above 75 C, resumes at 65 C; runs at low CPU and IO priority. |
 
 ## What it looks for
 
@@ -51,6 +91,7 @@ python -m pytest -q tests           # makes synthetic images in /tmp and checks 
 
 ```bash
 python -m astroeye status                                   # temperature + free RAM
+python -m astroeye plan big_image.fits                      # how it would split it here
 python -m astroeye mast --target "Orion Nebula" --max-files 2 -o results
 python -m astroeye scan some_cal.asdf other.fits -o results
 python -m astroeye diff skycell_new.asdf skycell_old.asdf -o results
@@ -71,15 +112,21 @@ Useful knobs: `-j` workers, `--tile`, `--nsigma` (lower = fainter, more junk),
   the temperature limit and spend time paused.
 - Wired Ethernet helps: streaming one L2 detector file is roughly 70-150 MB.
 
-## Test results (synthetic data, x86 cloud machine, 2 workers)
+## Test results (synthetic data, 4-core cloud machine rehearsing an 8 GB Pi)
 
-- 4088x4088 Roman-style L2 file, 24,000 objects: planted satellite streak ranked #1,
-  planted lensing arc ranked #4; 5 s, 280 MB peak RAM. Estimate for a Pi 4B: 30-60 s
-  per detector file (not measured).
-- 6000x6000 two-epoch difference: found the new source, the faded star and the moving
-  object (4 detections, no false alarms).
-- Known weak spot: a planted one-sided tidal tail was **not** flagged, and many
-  "arc_or_ring" hits are just pairs of touching stars. A proper deblender would fix both.
+- **20000x20000 image (1.6 GB, 589,000 objects), `--pretend-ram-mb 8000`:** 4 sectors,
+  116 s, system RAM peak 3.1 GB (well under the 7.2 GB cap). The 3 planted satellite
+  streaks ranked #1-#3 (one crossing a sector border); the 2 planted lensing arcs
+  ranked #6 and #29.
+- Same image with only 2 GB pretended: 9 sectors, peak 76% of RAM. Killed half-way and
+  re-run: it skipped the 3 finished sectors and completed.
+- 4088x4088 Roman-style L2 file: streak #1, arc in the top 10.
+- 6000x6000 two-epoch difference: new source, faded star and mover all found, no false alarms.
+- A Pi 4B is roughly 3-5x slower per core than this machine, so expect roughly
+  6-10 minutes for a 20000x20000 image (estimate, not measured).
+- Known weak spot: chains of touching stars still produce many false "arc_or_ring"
+  hits in crowded fields, and one-sided tidal tails are not reliably found.
+  A proper deblender or a small trained classifier is the next step.
 
 ## What is a guess (please check on the Pi)
 

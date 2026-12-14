@@ -46,3 +46,28 @@ def test_difference_finds_all_changes(synth, tmp_path):
     for t in truth["diff"]:
         assert _rank_of(res, t["y"], t["x"]) is not None, t
     assert res["n"] <= 6  # no pile of false alarms
+
+
+def test_giant_image_in_sectors_with_resume(tmp_path):
+    """A 8000x8000 image split into 9 sectors; kill-free resume check: a second
+    run must skip all sectors and give the same top list."""
+    import make_giant
+    from astroeye.io import open_any
+    f = str(tmp_path / "giant.fits")
+    make_giant.main(f, n=8000)
+    with open(f + ".truth.json") as fh:
+        truth = json.load(fh)
+    out = str(tmp_path / "res")
+    with open_any(f) as img:
+        res = run(img, out, sector=2700, total_mb=4000, log=lambda *a: None)
+    assert res["plan"].sector == 2700
+    assert res["system_peak_mb"] < 0.9 * res["total_mb"] + 1  # never crossed the cap
+    # streaks always land on top; arcs planted inside the image must be in the top 30
+    ranks = {(t["kind"], round(t["y"])): _rank_of(res, t["y"], t["x"]) for t in truth
+             if t["y"] < 8000 and t["x"] < 8000}
+    assert all(r is not None for r in ranks.values()), ranks
+    logs = []
+    with open_any(f) as img:
+        res2 = run(img, out, sector=2700, total_mb=4000, log=logs.append)
+    assert any("9/9 sectors already done" in str(m) for m in logs)
+    assert res2["top"][:5] == res["top"][:5]

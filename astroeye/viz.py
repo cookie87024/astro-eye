@@ -31,31 +31,12 @@ def cutout_png(img_data, y, x, path, half=48, scale=3, ref=None):
     canvas.save(path)
 
 
-class Overview:
-    """Builds a downsampled image tile by tile (block mean), so we never hold the full image twice."""
-
-    def __init__(self, shape, factor=8):
-        self.f = factor
-        self.small = np.zeros((shape[0] // factor, shape[1] // factor), np.float32)
-
-    def add(self, tile, y0, x0, core):
-        cy0, cy1, cx0, cx1 = core
-        f = self.f
-        sub = tile[cy0 - y0: cy1 - y0, cx0 - x0: cx1 - x0]
-        hy, hx = sub.shape[0] // f, sub.shape[1] // f
-        if hy == 0 or hx == 0:
-            return
-        with np.errstate(all="ignore"):
-            blk = np.nanmean(sub[: hy * f, : hx * f].reshape(hy, f, hx, f), axis=(1, 3))
-        sy, sx = cy0 // f, cx0 // f
-        hy, hx = min(hy, self.small.shape[0] - sy), min(hx, self.small.shape[1] - sx)
-        self.small[sy: sy + hy, sx: sx + hx] = blk[:hy, :hx]
-
-    def save(self, path, marks=()):
-        im = PILImage.fromarray(stretch(self.small)).convert("RGB")
-        d = ImageDraw.Draw(im)
-        for rank, (y, x) in enumerate(marks):
-            yy, xx = y / self.f, x / self.f
-            d.ellipse([xx - 6, yy - 6, xx + 6, yy + 6], outline=(255, 60, 60))
-            d.text((xx + 7, yy - 7), str(rank), fill=(255, 220, 0))
-        im.transpose(PILImage.FLIP_TOP_BOTTOM).save(path)
+def save_overview(small, path, factor, marks=()):
+    """small: the downsampled whole image. marks: full-resolution (y, x) of top candidates."""
+    im = PILImage.fromarray(stretch(small)).convert("RGB")
+    d = ImageDraw.Draw(im)
+    for rank, (y, x) in enumerate(marks):
+        yy, xx = y / factor, x / factor
+        d.ellipse([xx - 7, yy - 7, xx + 7, yy + 7], outline=(255, 60, 60), width=2)
+        d.text((xx + 8, yy - 8), str(rank), fill=(255, 220, 0))
+    im.transpose(PILImage.FLIP_TOP_BOTTOM).save(path)

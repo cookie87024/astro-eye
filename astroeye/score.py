@@ -16,9 +16,10 @@ def tags_for(cat):
     rules = {
         # long and thin: a >= 20 px rms means ~70+ px long. Blended star pairs are shorter.
         "streak": (cat["elong"] >= 6) & (cat["a"] >= 20),
-        # Centre falls off the object. Also fires on pairs of touching stars,
-        # (cheap deblending can't reliably split a lens arc from a star pair yet).
-        "arc_or_ring": (~cat["centre_on"]) & (cat["area"] >= 30) & (cat["elong"] < 6),
+        # Centre falls off the object AND light spreads around most directions
+        # from it (touching star pairs only cover a few directions).
+        "arc_or_ring": (~cat["centre_on"]) & (cat["area"] >= 30) & (cat["elong"] < 6)
+                       & (cat["cover"] >= 0.75) & (cat["cover_flux"] >= 0.6),
         "lopsided": (cat["asym"] > 0.3) & (cat["area"] >= 60) & (cat["elong"] < 6)
                     & (cat["blendiness"] < 0.6) & (cat["npeaks"] <= 1),
         # two or more stars/galaxies touching: common, not curious
@@ -77,5 +78,9 @@ def score(cat, use_iforest=True, seed=0):
     # A star sitting next to another star is common, not curious: damp it.
     is_blend = np.array(["blend" in t and "streak" not in t and "arc" not in t for t in tags])
     zscore = np.where(is_blend, zscore * 0.3, zscore)
-    bonus = np.array([0.0 if (not t or is_blend[i]) else 5.0 for i, t in enumerate(tags)])
+    # How much each tag lifts an object. Streaks and arcs are rare and wanted;
+    # 'lopsided' is common (star next to a galaxy) so it only nudges.
+    weights = {"streak": 10.0, "arc_or_ring": 10.0, "huge": 5.0, "lopsided": 2.0, "spike": 1.0}
+    bonus = np.array([0.0 if is_blend[i] else max([weights.get(x, 0.0) for x in t.split(",")] + [0.0])
+                      for i, t in enumerate(tags)])
     return zscore + bonus, why, tags
