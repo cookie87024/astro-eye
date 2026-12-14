@@ -1,0 +1,55 @@
+# First run on real Roman data (14 Dec 2026)
+
+Run in a cloud machine with `--pretend-ram-mb 8000` (Pi 4B limits), reading straight
+from MAST (`mast.stsci.edu`, no other host needed).
+
+## The archive, as it really is
+
+| | count (14 Dec 2026) | file | size |
+|---|---|---|---|
+| L3 skycell visit coadds (`dataset_category=skycell`) | 470,815 | `<ds>/<ds>_coadd.asdf`, 5000x5000 | ~110 MB |
+| L2 sky images (`detector`, `exposure_type=WFI_IMAGE`) | 246,780 | `<ds>/<ds>_cal.asdf`, 4088x4088 | ~210 MB |
+| L2 darks / flats (`WFI_IM_DARK`, `WFI_FLAT`) | ~218,000 | skipped | |
+
+- Program 1006 alone has 75,344 datasets, 1059 has 5,152, 1093 has 17,376.
+- Every dataset also lists ~15 calibration reference files (`roman_wfi_flat_1125.asdf`,
+  700 MB linearity tables...), guide-window files, catalogues and previews. Skipped.
+- All skycells so far are per-visit coadds (`product_type=p_visit_coadd`). Many cover only
+  part of their 5000x5000 grid (the F062 one below: 21%); the rest is NaN.
+- A coadd has no `dq` array; empty area is NaN, and `weight` is 0 there.
+- All data are `calibration_software_version` 1.2.0. `filedate` changes when MAST reprocesses.
+- Listing products per dataset costs ~28 s per 200 datasets, so autonomous mode no longer
+  does it; it builds file names from dataset names instead.
+- Listing all datasets: ~5,000 rows per 30-40 s, about 2 h for everything.
+  `filedate>...` searches make daily checks quick.
+
+## Speed and memory (Pi limits, 3 workers)
+
+| file | objects | time | peak system RAM |
+|---|---|---|---|
+| L2 `r0105901001001008002_0004_wfi10_f146_cal` (local) | 27,157 | 15 s | 0.9 GB |
+| L3 `..._160m57x48y35_f062_coadd` (local) | 1,134 | 10 s | 1.0 GB |
+| L3 `..._160m57x54y24_f213_coadd`, streamed by autonomous mode | 16,425 | 25 s incl. download | 1.1 GB |
+
+## What it found
+
+- **L2 F146 detector image** (`l2-wfi10-f146-overview.jpg`): a dense star field near the
+  Galactic plane (RA 160, Dec -58). Top candidate is a long **faint straight trail**
+  crossing the detector (`l2-faint-trail-cutouts.png`): satellite, asteroid or a
+  scattered-light glint. The trail is also found as many small pieces (ranks 1-8),
+  the known "streak broken into fragments" weakness.
+- **L3 F213 skycell** (`l3-skycell-f213-spikes-overview.jpg`): the top 9 are very long
+  straight lines that all point to a very bright star just outside the image:
+  **diffraction spikes**. Real optics, not new physics: label them "boring" on the review page.
+- **L3 F062 skycell**: top items are thin 1-pixel lines beside masked bad pixels.
+  Artefacts; label them "boring".
+
+## Bugs found and fixed (v0.6)
+
+- Mostly empty skycells: noise was measured with the empty area counted as 0, so it came
+  out as 0 and whole tiles were silently skipped (200 instead of 1,134 objects).
+- Autonomous mode would have analysed darks and flats; it now asks only for `WFI_IMAGE`.
+- `astroeye mast` handed a `.json` to the scanner when an area only had skycells; it now
+  picks `_coadd.asdf` and `_cal.asdf`.
+- Version fingerprint is now `filedate` + `calibration_software_version` (fields that exist
+  and change on reprocessing).

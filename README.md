@@ -1,7 +1,31 @@
 # Astro eye: hunting odd things in Nancy Grace Roman Space Telescope images on a Raspberry Pi 4B
 
-Version 0.5: autonomous mode (every public Roman image, re-checked daily). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images,
-**not yet on real Roman data or on a real Pi** (see "What is a guess").
+Version 0.6: checked on real Roman data. Autonomous mode (every public Roman image, re-checked daily). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images
+and, since v0.6, **on real Roman data from MAST** (in a cloud machine set to Pi limits; not yet on a real Pi).
+
+## What has been tested on real Roman data (14 Dec 2026)
+
+Real files from MAST, run on a cloud machine held to Raspberry Pi 4B limits (8 GB RAM,
+3 workers). Not yet on a physical Pi. Full write-up: [docs/real-data-test.md](docs/real-data-test.md).
+
+| file (program 1059, Carina, RA 160 Dec -58) | what it is | objects | time | peak RAM |
+|---|---|---|---|---|
+| `r0105901001001008002_0004_wfi10_f146_cal.asdf` | L2, one detector, F146 filter, 4088x4088 | 27,157 | 15 s | 0.9 GB |
+| `r01059_p_v01001001001001_160m57x48y35_f062_coadd.asdf` | L3 skycell, F062, 21% covered | 1,134 | 10 s | 1.0 GB |
+| `r01059_p_v01001001007003_160m57x54y24_f213_coadd.asdf` | L3 skycell, F213, streamed by autonomous mode | 16,425 | 25 s incl. download | 1.1 GB |
+
+Also tested: the MAST search (all ~935,000 Roman WFI datasets), one daily check of program 1059
+(5,152 files queued), and the review page on these results.
+
+**A faint straight trail** crossing the F146 detector, found as the #1 candidate
+(satellite, asteroid or a scattered-light glint):
+
+![faint trail cutouts](docs/real-data/l2-faint-trail-cutouts.png)
+
+**Diffraction spikes** from a very bright star just outside the F213 skycell: the top 9
+candidates. Real optics, not new physics, so this is what "Boring" on the review page is for:
+
+![diffraction spikes in a Roman skycell](docs/real-data/l3-skycell-f213-spikes-overview.jpg)
 
 ## The data (as of Dec 2026)
 
@@ -86,10 +110,18 @@ python -m astroeye auto results            # runs forever
 python -m astroeye auto results --show     # what's queued / done / failed
 ```
 
-- **Every day** (`--check-days 1`, change it if you like) it asks MAST for all public Roman WFI products of the
-  watched programs (`--programs`, default 1000-1300; commissioning is 1006-1093).
-- New products are queued: **L3 mosaics first, then L2 detector images, biggest first**.
-  Raw L1 ramps, catalogues and guide-star files are skipped.
+- **Every day** (`--check-days 1`) it asks MAST only for datasets whose file date changed since
+  the last check (seconds). **Once a week** (`--full-days 7`) it re-lists everything, which also
+  finds withdrawn data. The very first run is a full listing: on 14 Dec 2026 that was about
+  470,000 L3 skycells + 247,000 L2 sky images, roughly **2 hours** just to list.
+  Watched programs: `--programs`, default 1000-1300 (all public data so far).
+- What gets analysed (`--levels 3,2`):
+  **L3** = per-visit skycell coadds (`<dataset>_coadd.asdf`, 5000x5000, ~110 MB, mostly
+  partly empty), analysed first, longest exposures first; then
+  **L2** = single-detector sky images (`<dataset>_cal.asdf`, 4088x4088, ~210 MB).
+  Darks, flats, raw L1 ramps, catalogues, guide-star files and reference files are skipped.
+  L3 visit coadds are the same sky as that visit's L2 images, resampled and cleaned, so
+  `--levels 3` alone halves the work.
 - Each image is streamed from MAST and analysed at full resolution, sector by sector.
 - **New versions:** MAST reprocesses data (commissioning was re-run with romancal 1.2.0).
   When a product's listing changes, it is analysed again; the old version's candidates
@@ -99,9 +131,12 @@ python -m astroeye auto results --show     # what's queued / done / failed
 - To run it at boot as a background service, plus the review page always on:
   see [deploy/](deploy/) (`sudo systemctl enable --now astroeye-auto astroeye-review`).
 
-Guesses to check on the first real run: that MAST accepts `program=` searches for
-`roman_wfi`, and the file-name rules for L3/L2 in `astroeye/auto.py` (`LEVEL_RULES`).
-The log says how many usable products each check found; if it says 0, those need fixing.
+`python -m astroeye auto results --once` does one MAST check, prints the queue and exits.
+
+**How long "everything" takes.** Measured on real files: ~10-15 s of analysis per image on a fast
+cloud machine; expect ~1 minute per file on a Pi 4B including the download. That is ~1,400
+files a day, so the ~720,000 public files (~100 TB) would take over a year, and new data
+arrives faster than that. Pick what matters: one program (`--programs 1059`), or L3 only.
 
 ## Review page: teach it what is interesting
 
@@ -123,8 +158,9 @@ python -m astroeye review results      # then open http://<your-pi-address>:8765
 
 ![review page](docs/review-page.png)
 
-In the test, marking one planted arc as interesting moved the other planted arc
-from #9 to the first unlabelled spot.
+Above: the review page on the real F146 detector image (the #1 card is the faint trail).
+In an earlier test on synthetic images, marking one planted arc as interesting moved the
+other planted arc from #9 to the first unlabelled spot.
 
 ## Install on the Pi (Raspberry Pi OS 64-bit)
 
@@ -189,9 +225,8 @@ Rubin search their images and what we borrow from them.
 
 ## What is a guess (please check on the Pi)
 
-- Remote reading and the MAST search (`astroeye/fetch.py`) follow astroquery 0.4.12's
-  code but could not be tried here: this cloud machine is not allowed to reach MAST.
-  Product filtering assumes L2 files end in `_cal.asdf`.
+- MAST search, file naming, remote reading and version tracking were checked on real
+  MAST data (Dec 2026). Real Pi speed and download time are still estimates.
 - Score thresholds were tuned on fake images; real Roman images (crowded fields,
   diffraction spikes, detector artifacts) will need retuning.
 - Pi speed numbers are estimates.

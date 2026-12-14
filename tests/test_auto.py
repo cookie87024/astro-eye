@@ -6,7 +6,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(__file__))
 import make_giant  # noqa: E402
-from astroeye.auto import Auto, level_of, parse_programs  # noqa: E402
+from astroeye.auto import Auto, level_of, parse_programs, program_criteria  # noqa: E402
 from astroeye.io import open_any  # noqa: E402
 
 
@@ -15,17 +15,15 @@ class FakeArchive:
         self.files = files          # uri -> (local path, extra fields)
         self.opened = []
 
-    def datasets(self, program):
-        return [{"fileSetName": f"ds{program}", "program": program}] if program == 1059 else []
-
-    def products(self, ds):
-        prods = []
+    def listing(self, programs, since=None):
+        if 1059 not in programs:
+            return
         for uri, (path, extra) in self.files.items():
-            prods.append(dict(dataset="ds1059", filename=os.path.basename(uri), uri=uri,
-                              size=os.path.getsize(path), access="PUBLIC", **extra))
-        prods.append(dict(dataset="ds1059", filename="r_uncal.asdf", uri="ds1059/r_uncal.asdf",
-                          size=10**9, access="PUBLIC"))       # L1: must be ignored
-        return "fileSetName", prods
+            yield dict(dataset=uri.split("/")[0], uri=uri, program=1059, size=os.path.getsize(path),
+                       access="PUBLIC", depth=100.0, **extra)
+        # L1 and reference files: must be ignored
+        yield dict(dataset="ds1059", uri="ds1059/r_uncal.asdf", program=1059, size=10**9)
+        yield dict(dataset="ds1059", uri="ds1059/roman_wfi_flat_1125.asdf", program=1059, size=10**9)
 
     def open(self, uri):
         self.opened.append(uri)
@@ -37,6 +35,9 @@ def test_levels_and_programs():
     assert level_of("r0001_wfi01_cal.asdf") == 1
     assert level_of("r0001_wfi01_uncal.asdf") is None
     assert level_of("cat.parquet") is None
+    assert level_of("ds/roman_wfi_skycells_0001.asdf") is None
+    assert level_of("r01059_p_v01001001001001_160m57x48y35_f062/r01059_p_v01001001001001_160m57x48y35_f062_coadd.asdf") == 0
+    assert program_criteria([1000, 1001, 1002, 1059, 1093, 1094]) == "1000..1002,1059,1093..1094"
     assert parse_programs("1000-1002,1059") == [1000, 1001, 1002, 1059]
 
 
@@ -45,12 +46,12 @@ def test_autonomous_cycle(tmp_path):
     b = str(tmp_path / "b.fits")
     make_giant.main(a, n=2500, seed=1)
     make_giant.main(b, n=3000, seed=2)
-    files = {"ds1059/x_wfi01_cal.asdf": (a, {"modified": "2026-12-08"}),
-             "ds1059/x_skycell_coadd.asdf": (b, {"modified": "2026-12-08"})}
+    files = {"ds1059/x_wfi01_cal.asdf": (a, {"filedate": "2026-12-08"}),
+             "ds1059/x_skycell_coadd.asdf": (b, {"filedate": "2026-12-08"})}
     arch = FakeArchive(files)
     now = [1_000_000.0]
     logs = []
-    auto = Auto(str(tmp_path / "res"), arch, [1058, 1059], check_days=3,
+    auto = Auto(str(tmp_path / "res"), arch, [1058, 1059], check_days=3, full_days=3,
                 scan_kwargs=dict(total_mb=4000), log=logs.append,
                 clock=lambda: now[0], sleep=lambda s: None)
 
@@ -69,7 +70,7 @@ def test_autonomous_cycle(tmp_path):
     now[0] += 2 * 86400
     assert not auto.step()                              # 2 days: not due yet
     now[0] += 1.1 * 86400                               # 3 days: check again
-    files["ds1059/x_wfi01_cal.asdf"] = (a, {"modified": "2027-01-10"})   # reprocessed
+    files["ds1059/x_wfi01_cal.asdf"] = (a, {"filedate": "2027-01-10"})   # reprocessed
     del files["ds1059/x_skycell_coadd.asdf"]                             # withdrawn
     assert auto.step()
     st = dict(db.execute("SELECT uri, status FROM archive").fetchall())

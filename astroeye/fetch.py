@@ -12,9 +12,7 @@ def search(target=None, ra=None, dec=None, radius_arcmin=10, level="2", limit=20
            commissioning=True):
     """Return an astropy Table of Roman WFI datasets near a target.
 
-    GUESS: column names / criteria follow astroquery 0.4.12 MastMissions for
-    'roman_wfi'. Check `MastMissions(mission='roman_wfi').get_column_list()` on
-    the Pi if a criterion is rejected.
+    Checked with astroquery 0.4.12 against real MAST data (Dec 2026).
     """
     from astroquery.mast import MastMissions
     import astropy.units as u
@@ -26,12 +24,19 @@ def search(target=None, ra=None, dec=None, radius_arcmin=10, level="2", limit=20
     return mm, mm.query_region(SkyCoord(ra, dec, unit="deg"), **kw)
 
 
-def products(mm, datasets, suffix="_cal.asdf"):
-    """Data products for the datasets, filtered to one kind (L2 '_cal' by default; GUESS on suffix)."""
+def products(mm, datasets, suffix="_coadd.asdf,_cal.asdf"):
+    """Image products for the datasets: L3 skycell coadds and L2 detector images.
+
+    Checked on real MAST data (Dec 2026): a skycell dataset holds
+    <dataset>_coadd.asdf, a detector dataset holds <dataset>_cal.asdf; the rest
+    are catalogues, previews, guide windows and calibration reference files.
+    Never falls back to 'everything' (that used to hand a .json to the scanner).
+    """
     prods = mm.get_product_list(datasets)
-    names = [str(n) for n in prods["filename"]] if "filename" in prods.colnames else []
-    keep = [i for i, n in enumerate(names) if n.endswith(suffix)]
-    return prods[keep] if keep else prods
+    want = tuple(x.strip() for x in suffix.split(",") if x.strip())
+    names = [str(n) for n in prods["filename"]]
+    keep = [i for i, n in enumerate(names) if n.endswith(want) and not n.startswith("roman_wfi_")]
+    return prods[keep]
 
 
 def download_to_ram(mm, uri, ramdir=None):

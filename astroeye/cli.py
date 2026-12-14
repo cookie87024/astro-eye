@@ -51,7 +51,8 @@ def main(argv=None):
     m.add_argument("--radius", type=float, default=10, help="arcmin")
     m.add_argument("--limit", type=int, default=5, help="max datasets")
     m.add_argument("--max-files", type=int, default=3)
-    m.add_argument("--suffix", default="_cal.asdf")
+    m.add_argument("--suffix", default="_coadd.asdf,_cal.asdf",
+                   help="which files: _coadd.asdf = L3 skycell, _cal.asdf = L2 detector")
     m.add_argument("--download", action="store_true", help="copy to RAM disk first instead of remote reads")
     sub.add_parser("status")
     au = sub.add_parser("auto", help="run forever: analyse every public Roman image, re-check every few days")
@@ -59,6 +60,11 @@ def main(argv=None):
     au.add_argument("--programs", default="1000-1300",
                     help="Roman program ids to watch (commissioning ones are 1006-1093)")
     au.add_argument("--check-days", type=float, default=1.0, help="how often to ask MAST for new data")
+    au.add_argument("--full-days", type=float, default=7.0,
+                    help="how often to re-list everything (finds withdrawn data); daily checks only ask for changes")
+    au.add_argument("--levels", default="3,2",
+                    help="which products: 3 = L3 skycell visit coadds, 2 = L2 single-detector images")
+    au.add_argument("--once", action="store_true", help="do one MAST check, print the status and exit")
     au.add_argument("--show", action="store_true", help="print the queue status and exit")
     for k in ("--max-ram", "--max-cpu"):
         au.add_argument(k, type=float, default=90)
@@ -84,10 +90,17 @@ def main(argv=None):
         from .auto import Auto, MastArchive, parse_programs
         kw = dict(max_ram=a.max_ram / 100, max_cpu=a.max_cpu / 100, hot_c=a.hot)
         progs = parse_programs(a.programs)
+        levels = [{"3": 0, "2": 1}[x.strip()] for x in a.levels.split(",") if x.strip()]
+        opts = dict(full_days=a.full_days, levels=levels)
         if a.show:
-            print(Auto(a.results, None, progs, a.check_days).status())
+            print(Auto(a.results, None, progs, a.check_days, **opts).status())
             return 0
-        Auto(a.results, MastArchive(), progs, a.check_days, scan_kwargs=kw).run_forever()
+        auto = Auto(a.results, MastArchive(), progs, a.check_days, scan_kwargs=kw, **opts)
+        if a.once:
+            auto.discover()
+            print(auto.status())
+            return 0
+        auto.run_forever()
         return 0
     if a.cmd == "review":
         from .review import serve

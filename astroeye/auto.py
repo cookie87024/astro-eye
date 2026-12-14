@@ -15,14 +15,17 @@ Cycle:
   4. Sleep until the next check. Everything is in SQLite, so a reboot or power
      cut just continues where it stopped.
 
-GUESSES (could not be tested from the cloud machine that wrote this, MAST was
-blocked there; check the log on the Pi):
-  - searching by `program` id works for mission 'roman_wfi' (astroquery's own
-    tests use program=..., pass_id=...),
-  - which product names are L3 / L2 (see LEVEL_RULES),
-  - which listing fields change when a product is reprocessed (we fingerprint
-    every product field except 'access', plus dataset fields that look like
-    dates or versions).
+Checked against the real MAST archive (Dec 2026, ~935,000 Roman WFI datasets):
+  - Datasets are searched directly by criteria, with no per-dataset product
+    listing (that took ~28 s per 200 datasets, hours per day for program 1006).
+    `dataset_category='skycell'` is an L3 visit coadd, file
+    <dataset>/<dataset>_coadd.asdf; `dataset_category='detector'` with
+    `exposure_type='WFI_IMAGE'` is an L2 sky image, file <dataset>/<dataset>_cal.asdf.
+    Detector datasets also include darks and flats (WFI_IM_DARK, WFI_FLAT): skipped.
+  - Daily checks ask only for datasets whose `filedate` is newer than the last
+    check (reprocessing writes a new filedate). A full sweep, which also
+    notices withdrawn datasets, runs every `full_days` (default 7).
+  - The version fingerprint is filedate + calibration_software_version.
 """
 import hashlib
 import json
@@ -36,7 +39,7 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS archive(uri TEXT PRIMARY KEY, dataset TEXT, program INT, level INT,
   size INT, fingerprint TEXT, status TEXT, first_seen REAL, last_seen REAL,
   done_fingerprint TEXT, done_at REAL, run_key TEXT, tries INT DEFAULT 0, error TEXT,
-  meta TEXT);
+  meta TEXT, depth REAL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS auto_state(k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -45,12 +48,12 @@ LEVEL_RULES = [
     (0, r"(coadd|mosaic|skycell|_i2d|_l3)"),     # L3 mosaics: biggest, deepest images
     (1, r"_cal\.(asdf|fits)$"),                    # L2 calibrated single-detector images
 ]
-SKIP = r"(uncal|_cat\.|\.parquet$|_segm|guide|_gw|face|\.csv$|\.json$|\.txt$|\.png$|\.jpg$)"
+SKIP = r"(uncal|_cat\.|\.parquet$|_segm|guide|_gw|face|^roman_wfi_|\.csv$|\.json$|\.txt$|\.png$|\.jpg$)"
 VERSIONISH = re.compile(r"(date|time|vers|proc|modif|revision|build|cal_)", re.I)
 
 
 def level_of(filename):
-    f = filename.lower()
+    f = os.path.basename(filename.lower())
     if re.search(SKIP, f) or not f.endswith((".asdf", ".fits", ".fits.gz")):
         return None
     for prio, rx in LEVEL_RULES:
@@ -59,54 +62,95 @@ def level_of(filename):
     return None
 
 
-def fingerprint(prod, dataset_row=None):
-    keep = {k: str(v) for k, v in prod.items() if k.lower() != "access"}
-    if dataset_row:
-        keep.update({"ds_" + k: str(v) for k, v in dataset_row.items() if VERSIONISH.search(k)})
-    return hashlib.sha1(json.dumps(keep, sort_keys=True).encode()).hexdigest()[:16]
+VERSION_FIELDS = ("filedate", "calibration_software_version")
+META_FIELDS = VERSION_FIELDS + ("optical_element", "exposure_time", "max_exposure_time")
+EST_SIZE = {0: 110e6, 1: 210e6}     # compressed bytes, measured on program 1059 files
+
+
+def fingerprint(row):
+    return hashlib.sha1(json.dumps({k: str(row.get(k, "")) for k in VERSION_FIELDS},
+                                   sort_keys=True).encode()).hexdigest()[:16]
+
+
+def program_criteria(programs):
+    """[1000..1300, 1500] -> '1000..1300,1500' (MAST range syntax)."""
+    ps, out, i = sorted(set(programs)), [], 0
+    while i < len(ps):
+        j = i
+        while j + 1 < len(ps) and ps[j + 1] == ps[j] + 1:
+            j += 1
+        out.append(f"{ps[i]}..{ps[j]}" if j > i else str(ps[i]))
+        i = j + 1
+    return ",".join(out)
 
 
 class MastArchive:
-    """The real archive. Same 3 methods as the fake one used in tests."""
+    """The real archive. Same 2 methods as the fake one used in tests."""
+
+    PAGE = 5000
+    COLS = ["program", "dataset_category", "exposure_type", "access", "filedate",
+            "calibration_software_version", "exposure_time", "max_exposure_time", "optical_element"]
+    KINDS = [(0, dict(dataset_category="skycell"), "_coadd.asdf"),
+             (1, dict(dataset_category="detector", exposure_type="WFI_IMAGE"), "_cal.asdf")]
 
     def __init__(self, mission="roman_wfi", pause=0.5, log=print):
+        import warnings
         from astroquery.mast import MastMissions
+        warnings.filterwarnings("ignore", message=".*Maximum results returned.*")
         self.mm = MastMissions(mission=mission)
         self.mission, self.pause, self.log = mission, pause, log
 
-    def datasets(self, program):
-        rows, offset = [], 0
-        while True:
-            t = self.mm.query_criteria(program=program, limit=5000, offset=offset)
-            time.sleep(self.pause)
-            if t is None or len(t) == 0:
-                break
-            rows += [{c: t[c][i] for c in t.colnames} for i in range(len(t))]
-            if len(t) < 5000:
-                break
-            offset += 5000
-        return rows
+    def listing(self, programs, since=None):
+        """Yield one dict per analysable file: uri, dataset, program, level, size, depth, + fields."""
+        crit = dict(program=program_criteria(programs))
+        if since:
+            crit["filedate"] = ">" + time.strftime("%Y-%m-%d", time.gmtime(since - 86400))
+        for level, extra, suffix in self.KINDS:
+            n = self.mm.query_criteria(count_only=True, **crit, **extra)
+            self.log(f"[auto] MAST: {n} {'L3 skycell' if level == 0 else 'L2 sky'} datasets"
+                     f"{' changed since last check' if since else ''}")
+            for offset in range(0, int(n), self.PAGE):
+                t = self._page(crit, extra, offset)
+                for i in range(len(t)):
+                    r = {c: _val(t[c][i]) for c in t.colnames}
+                    ds = str(r["fileSetName"])
+                    depth = r.get("max_exposure_time") if level == 0 else r.get("exposure_time")
+                    r.update(uri=f"{ds}/{ds}{suffix}", dataset=ds, level=level,
+                             size=EST_SIZE[level], depth=float(depth or 0) if depth != "" else 0.0)
+                    yield r
 
-    def products(self, dataset_rows):
-        kwd = self.mm.get_dataset_kwd()
-        ids = [str(r[kwd]) for r in dataset_rows]
-        out = []
-        for i in range(0, len(ids), 200):
-            t = self.mm.get_product_list(ids[i:i + 200])
-            time.sleep(self.pause)
-            out += [{c: t[c][j] for c in t.colnames} for j in range(len(t))]
-        return kwd, out
+    def _page(self, crit, extra, offset, tries=4):
+        for k in range(tries):
+            try:
+                t = self.mm.query_criteria(limit=self.PAGE, offset=offset, select_cols=self.COLS,
+                                           **crit, **extra)
+                time.sleep(self.pause)
+                return t
+            except Exception as e:
+                if k == tries - 1:
+                    raise
+                self.log(f"[auto] MAST page {offset} failed ({e}); retrying")
+                time.sleep(30 * (k + 1))
 
     def open(self, uri):
         from .io import open_remote_roman
         return open_remote_roman(uri, mission=self.mission)
 
 
+def _val(v):
+    """Masked / numpy values -> plain python ('' for missing)."""
+    if v is None or type(v).__name__ == "MaskedConstant":
+        return ""
+    return v.item() if hasattr(v, "item") else v
+
+
 class Auto:
     def __init__(self, results, archive, programs, check_days=1.0, scan_kwargs=None,
-                 log=print, clock=time.time, sleep=time.sleep, max_tries=3):
+                 log=print, clock=time.time, sleep=time.sleep, max_tries=3, full_days=7.0,
+                 levels=(0, 1)):
         self.results, self.archive, self.programs = results, archive, list(programs)
-        self.check_s = check_days * 86400
+        self.check_s, self.full_s = check_days * 86400, full_days * 86400
+        self.levels = tuple(levels)
         self.scan_kwargs = scan_kwargs or {}
         self.log, self.clock, self.sleep, self.max_tries = log, clock, sleep, max_tries
         os.makedirs(results, exist_ok=True)
@@ -116,6 +160,10 @@ class Auto:
         self.db = sqlite3.connect(self.db_path, timeout=60)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        cols = [r[1] for r in self.db.execute("PRAGMA table_info(archive)")]
+        if "depth" not in cols:     # databases made before v0.6
+            self.db.execute("ALTER TABLE archive ADD COLUMN depth REAL DEFAULT 0")
+            self.db.commit()
 
     # ---------- state ----------
     def _get(self, k, default=None):
@@ -129,54 +177,65 @@ class Auto:
     # ---------- 1. discover ----------
     def discover(self):
         now = self.clock()
-        seen, new, changed = set(), 0, 0
-        for pid in self.programs:
-            try:
-                ds = self.archive.datasets(pid)
-            except Exception as e:
-                self.log(f"[auto] program {pid}: search failed: {e}")
-                continue
-            if not ds:
-                continue
-            kwd, prods = self.archive.products(ds)
-            by_id = {str(r.get(kwd)): r for r in ds}
-            for p in prods:
-                fn = str(p.get("filename", p.get("uri", "")))
-                lvl = level_of(fn)
-                if lvl is None or str(p.get("access", "PUBLIC")).upper() != "PUBLIC":
+        last_full = float(self._get("last_full", 0))
+        full = now - last_full >= self.full_s
+        since = None if full else float(self._get("last_check", 0)) or None
+        if since is None:
+            full = True
+        seen, new, changed, listed = set(), 0, 0, 0
+        try:
+            for p in self.archive.listing(self.programs, since=since):
+                listed += 1
+                lvl = p.get("level")
+                if lvl is None:
+                    lvl = level_of(str(p.get("uri", "")))
+                if lvl is None or lvl not in self.levels:
                     continue
-                uri = str(p.get("uri", fn))
+                if str(p.get("access") or "PUBLIC").upper() != "PUBLIC":
+                    continue
+                uri = str(p["uri"])
                 seen.add(uri)
-                fp = fingerprint(p, by_id.get(str(p.get("dataset", ""))))
-                size = int(p.get("size", 0) or 0)
+                fp = fingerprint(p)
+                size, depth = int(p.get("size") or 0), float(p.get("depth") or 0)
                 row = self.db.execute("SELECT * FROM archive WHERE uri=?", (uri,)).fetchone()
                 if row is None:
                     self.db.execute(
-                        "INSERT INTO archive(uri,dataset,program,level,size,fingerprint,status,first_seen,"
-                        "last_seen,meta) VALUES(?,?,?,?,?,?,?,?,?,?)",
-                        (uri, str(p.get("dataset", "")), int(pid), lvl, size, fp, "queued", now, now,
-                         json.dumps({k: str(v) for k, v in p.items()})))
+                        "INSERT INTO archive(uri,dataset,program,level,size,depth,fingerprint,status,"
+                        "first_seen,last_seen,meta) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        (uri, str(p.get("dataset", "")), int(p.get("program") or 0), lvl, size, depth,
+                         fp, "queued", now, now, json.dumps({k: str(p.get(k, "")) for k in META_FIELDS})))
                     new += 1
                 else:
                     status = row["status"]
                     if row["done_fingerprint"] and fp != row["done_fingerprint"]:
-                        status, changed = "new_version", changed + 1
+                        if status != "new_version":
+                            changed += 1
+                        status = "new_version"
                     elif status == "withdrawn":
                         status = "queued" if not row["done_fingerprint"] else "done"
-                    self.db.execute("UPDATE archive SET fingerprint=?, size=?, last_seen=?, status=?, "
+                    self.db.execute("UPDATE archive SET fingerprint=?, last_seen=?, status=?, depth=?, "
                                     "tries=CASE WHEN ?='new_version' THEN 0 ELSE tries END WHERE uri=?",
-                                    (fp, size, now, status, status, uri))
+                                    (fp, now, status, depth, status, uri))
+                if listed % 5000 == 0:
+                    self.db.commit()
+        except Exception as e:
+            self.db.commit()
+            self.log(f"[auto] MAST search failed after {listed} rows: {e}; will retry next check")
+            self._set("last_check", now - self.check_s + 3600)    # try again in an hour
+            return new, changed
         # give files that failed 3 times another chance each check cycle
         self.db.execute("UPDATE archive SET tries=0 WHERE status='failed'")
-        # products that vanished from MAST listings
         gone = 0
-        for r in self.db.execute("SELECT uri, program FROM archive WHERE status!='withdrawn'").fetchall():
-            if r["program"] in self.programs and r["uri"] not in seen:
-                self.db.execute("UPDATE archive SET status='withdrawn' WHERE uri=?", (r["uri"],))
-                gone += 1
+        if full:   # only a full sweep can tell that something vanished from MAST
+            for r in self.db.execute("SELECT uri, program, level FROM archive "
+                                     "WHERE status!='withdrawn'").fetchall():
+                if r["program"] in self.programs and r["level"] in self.levels and r["uri"] not in seen:
+                    self.db.execute("UPDATE archive SET status='withdrawn' WHERE uri=?", (r["uri"],))
+                    gone += 1
+            self._set("last_full", now)
         self.db.commit()
         self._set("last_check", now)
-        self.log(f"[auto] checked {len(self.programs)} programs: {len(seen)} usable products, "
+        self.log(f"[auto] {'full sweep' if full else 'daily check'}: {len(seen)} usable products, "
                  f"{new} new, {changed} new versions, {gone} withdrawn")
         return new, changed
 
@@ -184,7 +243,7 @@ class Auto:
     def next_item(self):
         return self.db.execute(
             "SELECT * FROM archive WHERE status IN ('queued','new_version','failed') AND tries<? "
-            "ORDER BY CASE status WHEN 'new_version' THEN 0 ELSE 1 END, level, size DESC, first_seen "
+            "ORDER BY CASE status WHEN 'new_version' THEN 0 ELSE 1 END, level, depth DESC, first_seen "
             "LIMIT 1", (self.max_tries,)).fetchone()
 
     def process(self, item):
@@ -249,7 +308,7 @@ class Auto:
                  f"next in {max(0, (last + self.check_s - self.clock()) / 3600):.1f} h"]
         for r in rows:
             lines.append(f"  {r['status']:12s} {'L3' if r['level'] == 0 else 'L2'}  {r['n']:6d} files "
-                         f"{(r['s'] or 0) / 1e9:8.1f} GB")
+                         f"~{(r['s'] or 0) / 1e9:7.0f} GB")
         for r in self.db.execute("SELECT uri, error FROM archive WHERE status='failed' LIMIT 3"):
             lines.append(f"  failed: {r['uri']}: {(r['error'] or '').strip().splitlines()[-1:]}")
         return "\n".join(lines)
