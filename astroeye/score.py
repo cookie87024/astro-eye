@@ -23,7 +23,8 @@ def tags_for(cat):
         "lopsided": (cat["asym"] > 0.3) & (cat["area"] >= 60) & (cat["elong"] < 6)
                     & (cat["blendiness"] < 0.6) & (cat["npeaks"] <= 1),
         # two or more stars/galaxies touching: common, not curious
-        "blend": ((cat["asym"] > 0.1) & (cat["blendiness"] >= 0.6)) | (cat["npeaks"] >= 2),
+        # leftover blend the deblender could not split (faint neighbour on a bright star)
+        "blend": (cat["asym"] > 0.1) & (cat["blendiness"] >= 0.6),
         "huge": cat["area"] >= 5000,
         "spike": (cat["sharpness"] > 0.4) & (cat["area"] <= 8),
         "negative": cat["sign"] < 0,

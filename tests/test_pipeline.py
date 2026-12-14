@@ -22,7 +22,7 @@ def synth(tmp_path_factory):
         return d, json.load(f)
 
 
-def _rank_of(res, y, x, r=60):
+def _rank_of(res, y, x, r=150):  # streaks get cut by crossing stars: allow centre shift
     for k, (ty, tx, _) in enumerate(res["top"]):
         if (ty - y) ** 2 + (tx - x) ** 2 < r * r:
             return k

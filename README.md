@@ -1,6 +1,6 @@
 # Astro eye: hunting odd things in Roman Space Telescope images on a Raspberry Pi 4B
 
-Version 0.2: full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images,
+Version 0.3: proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images,
 **not yet on real Roman data or on a real Pi** (see "What is a guess").
 
 ## The data (as of Dec 2026)
@@ -70,7 +70,8 @@ larger tiles (fewer edge effects) rather than to idle buffers.
 ## What it looks for
 
 1. **Single-image weirdness** (`scan`, `mast`): finds every object (background-subtracted,
-   5 sigma), measures shape (elongation, rotational asymmetry, size-for-its-brightness,
+   5 sigma, touching objects split with Source Extractor-style deblending via `sep`,
+   the same method Roman's own pipeline uses), measures shape (elongation, rotational asymmetry, size-for-its-brightness,
    peak offset), and scores how far each object is from the image's *typical* object
    (robust z-scores + Isolation Forest). Brightness alone does not count as weird.
    Tags: `streak` (satellite/asteroid trails), `arc_or_ring` (lens candidates),
@@ -114,19 +115,21 @@ Useful knobs: `-j` workers, `--tile`, `--nsigma` (lower = fainter, more junk),
 
 ## Test results (synthetic data, 4-core cloud machine rehearsing an 8 GB Pi)
 
-- **20000x20000 image (1.6 GB, 589,000 objects), `--pretend-ram-mb 8000`:** 4 sectors,
-  116 s, system RAM peak 3.1 GB (well under the 7.2 GB cap). The 3 planted satellite
-  streaks ranked #1-#3 (one crossing a sector border); the 2 planted lensing arcs
-  ranked #6 and #29.
+- **20000x20000 image (1.6 GB, ~600,000 objects), `--pretend-ram-mb 8000`:** 4 sectors,
+  147 s, system RAM peak 3.0 GB of 8 (cap 7.2 GB). The 3 planted satellite streaks ranked
+  #1-#3; the 2 planted lensing arcs ranked #5 and #9. Since v0.3 deblending, false
+  "arc" alarms from chains of touching stars went from 81 to 0.
 - Same image with only 2 GB pretended: 9 sectors, peak 76% of RAM. Killed half-way and
   re-run: it skipped the 3 finished sectors and completed.
 - 4088x4088 Roman-style L2 file: streak #1, arc in the top 10.
 - 6000x6000 two-epoch difference: new source, faded star and mover all found, no false alarms.
 - A Pi 4B is roughly 3-5x slower per core than this machine, so expect roughly
   6-10 minutes for a 20000x20000 image (estimate, not measured).
-- Known weak spot: chains of touching stars still produce many false "arc_or_ring"
-  hits in crowded fields, and one-sided tidal tails are not reliably found.
-  A proper deblender or a small trained classifier is the next step.
+- Known weak spots: long streaks get cut into pieces where stars cross them (pieces
+  still rank at the top), and "lopsided" (star next to a galaxy) is noisy.
+
+See [docs/how-the-pros-do-it.md](docs/how-the-pros-do-it.md) for how NASA, ESA and
+Rubin search their images and what we borrow from them.
 
 ## What is a guess (please check on the Pi)
 

@@ -6,6 +6,16 @@ so peak memory per worker stays small no matter how big the image is.
 import numpy as np
 from scipy import ndimage as ndi
 
+try:
+    import sep
+    sep.set_extract_pixstack(20_000_000)
+    sep.set_sub_object_limit(4096)
+    HAVE_SEP = True
+except ImportError:          # works without it, just no deblending
+    HAVE_SEP = False
+
+DEBLEND_CONT = 0.005   # min flux share for a branch to become its own object (SExtractor default)
+
 # Shape-only features: being bright is not 'curious', having a weird shape is.
 FEATURES = ["elongation", "peak_offset", "asymmetry", "size_for_brightness"]
 
@@ -39,7 +49,29 @@ def robust_sigma(a):
     return 1.4826 * np.median(np.abs(a - med))
 
 
-def find_objects(tile, y0, x0, core, nsigma=5.0, min_area=5, smooth=1.0, signed=False):
+def segment(det, thresh, min_area, deblend=True):
+    """Label connected pixels above thresh; with deblend, split touching objects.
+
+    Deblending is the standard multi-threshold + saddle-point method of
+    Source Extractor (Bertin & Arnouts 1996), here via the `sep` library (C,
+    fast, has Raspberry Pi wheels). Roman's own catalogue step (romancal ->
+    photutils) uses the same idea. Two touching stars have a dip between them
+    and get separated; a smooth arc has no dip and stays one object.
+    """
+    if deblend and HAVE_SEP:
+        d = np.ascontiguousarray(det, dtype=np.float32)
+        try:
+            _, seg = sep.extract(d, thresh, minarea=min_area, filter_kernel=None,
+                                 deblend_nthresh=32, deblend_cont=DEBLEND_CONT,
+                                 clean=False, segmentation_map=True)
+            return seg, int(seg.max())
+        except Exception:   # e.g. pixel stack overflow in a pathological tile
+            pass
+    return ndi.label(det > thresh)
+
+
+def find_objects(tile, y0, x0, core, nsigma=5.0, min_area=5, smooth=1.0, signed=False,
+                 deblend=True):
     """Detect and measure objects in one tile.
 
     tile: float32 with NaN for bad pixels. (y0, x0) is the tile origin in the
@@ -56,10 +88,10 @@ def find_objects(tile, y0, x0, core, nsigma=5.0, min_area=5, smooth=1.0, signed=
     signs = (1, -1) if signed else (1,)
     out = []
     for s in signs:
-        mask = (s * det) > nsigma * sig
-        labels, n = ndi.label(mask)
+        labels, n = segment(s * det, nsigma * sig, min_area, deblend)
         if n == 0:
             continue
+        mask = labels > 0
         idx = np.arange(1, n + 1)
         w = np.clip(s * resid, 0, None)
         area = ndi.sum_labels(mask, labels, idx)

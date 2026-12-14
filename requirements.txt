@@ -4,6 +4,7 @@ astropy>=6.0
 asdf>=3.0
 lz4            # Roman ASDF arrays are lz4-compressed
 psutil
+sep>=1.4        # Source Extractor as a library: deblending of touching objects
 pillow
 scikit-learn   # optional: Isolation Forest outlier score
 astroquery>=0.4.12   # MAST search + remote reading of Roman files
