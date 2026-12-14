@@ -3,6 +3,30 @@
 Version 0.6: checked on real Roman data. Autonomous mode (every public Roman image, re-checked daily). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images
 and, since v0.6, **on real Roman data from MAST** (in a cloud machine set to Pi limits; not yet on a real Pi).
 
+## What has been tested on real Roman data (14 Dec 2026)
+
+Real files from MAST, run on a cloud machine held to Raspberry Pi 4B limits (8 GB RAM,
+3 workers). Not yet on a physical Pi. Full write-up: [docs/real-data-test.md](docs/real-data-test.md).
+
+| file (program 1059, Carina, RA 160 Dec -58) | what it is | objects | time | peak RAM |
+|---|---|---|---|---|
+| `r0105901001001008002_0004_wfi10_f146_cal.asdf` | L2, one detector, F146 filter, 4088x4088 | 27,157 | 15 s | 0.9 GB |
+| `r01059_p_v01001001001001_160m57x48y35_f062_coadd.asdf` | L3 skycell, F062, 21% covered | 1,134 | 10 s | 1.0 GB |
+| `r01059_p_v01001001007003_160m57x54y24_f213_coadd.asdf` | L3 skycell, F213, streamed by autonomous mode | 16,425 | 25 s incl. download | 1.1 GB |
+
+Also tested: the MAST search (all ~935,000 Roman WFI datasets), one daily check of program 1059
+(5,152 files queued), and the review page on these results.
+
+**A faint straight trail** crossing the F146 detector, found as the #1 candidate
+(satellite, asteroid or a scattered-light glint):
+
+![faint trail cutouts](docs/real-data/l2-faint-trail-cutouts.png)
+
+**Diffraction spikes** from a very bright star just outside the F213 skycell: the top 9
+candidates. Real optics, not new physics, so this is what "Boring" on the review page is for:
+
+![diffraction spikes in a Roman skycell](docs/real-data/l3-skycell-f213-spikes-overview.jpg)
+
 ## The data (as of Dec 2026)
 
 - Roman launched on 30 Aug 2026; first images came out on 7 Dec 2026.
@@ -134,8 +158,9 @@ python -m astroeye review results      # then open http://<your-pi-address>:8765
 
 ![review page](docs/review-page.png)
 
-In the test, marking one planted arc as interesting moved the other planted arc
-from #9 to the first unlabelled spot.
+Above: the review page on the real F146 detector image (the #1 card is the faint trail).
+In an earlier test on synthetic images, marking one planted arc as interesting moved the
+other planted arc from #9 to the first unlabelled spot.
 
 ## Install on the Pi (Raspberry Pi OS 64-bit)
 
