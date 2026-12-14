@@ -34,7 +34,11 @@ def products(mm, datasets, suffix="_cal.asdf"):
     return prods[keep] if keep else prods
 
 
-def download_to_ram(mm, uri, ramdir="/dev/shm/astroeye"):
+def download_to_ram(mm, uri, ramdir=None):
+    """/dev/shm is a RAM disk on Linux; elsewhere fall back to the system temp folder."""
+    if ramdir is None:
+        import tempfile
+        ramdir = "/dev/shm/astroeye" if os.path.isdir("/dev/shm") else os.path.join(tempfile.gettempdir(), "astroeye")
     os.makedirs(ramdir, exist_ok=True)
     need = 1.2e9
     free = shutil.disk_usage(ramdir).free

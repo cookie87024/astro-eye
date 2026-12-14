@@ -7,7 +7,10 @@ THERMAL = "/sys/class/thermal/thermal_zone0/temp"
 
 
 def cpu_temp_c():
-    """CPU temperature in Celsius, or None when not on a Pi/Linux box with a sensor."""
+    """CPU temperature in Celsius, or None when there is no readable sensor.
+    Works on the Pi and most Linux machines. Windows does not expose CPU
+    temperature to normal programs, so there the temperature pause is off
+    (laptops and desktops throttle themselves safely)."""
     try:
         with open(THERMAL) as f:
             return int(f.read().strip()) / 1000.0
@@ -16,6 +19,11 @@ def cpu_temp_c():
 
 
 def mem_available_mb():
+    try:
+        import psutil
+        return psutil.virtual_memory().available / 2**20
+    except ImportError:
+        pass
     try:
         with open("/proc/meminfo") as f:
             for line in f:
@@ -28,6 +36,12 @@ def mem_available_mb():
 
 def rss_mb():
     """Resident memory of this process in MB."""
+    if not os.path.exists("/proc/self/status"):   # Windows / macOS
+        try:
+            import psutil
+            return psutil.Process().memory_info().rss / 2**20
+        except ImportError:
+            return None
     try:
         with open("/proc/self/status") as f:
             for line in f:
@@ -73,13 +87,18 @@ class ResourceGuard:
 
 
 def be_nice():
-    """Lower our CPU and IO priority so the Pi stays responsive."""
+    """Lower our CPU and IO priority so the computer stays responsive."""
+    try:
+        import psutil
+        p = psutil.Process()
+        if os.name == "nt":
+            p.nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+            p.ionice(psutil.IOPRIO_LOW)
+            return
+        p.ionice(psutil.IOPRIO_CLASS_BE, 7)
+    except Exception:
+        pass
     try:
         os.nice(10)
-    except OSError:
-        pass
-    try:  # IO priority class 'idle-ish' (best effort, lowest) on Linux
-        import psutil
-        psutil.Process().ionice(psutil.IOPRIO_CLASS_BE, 7)
-    except Exception:
+    except (OSError, AttributeError):
         pass

@@ -16,6 +16,7 @@ import json
 import math
 import multiprocessing as mp
 import os
+import sys
 import time
 from collections import deque
 
@@ -25,12 +26,43 @@ from . import budget, detect, guard, score, store, viz
 from .io import read_window
 
 _G = {}  # current sector, shared with forked workers (copy-on-write)
+_SHM = {}  # spawn mode: shared-memory segment this worker is attached to
+
+
+def mp_mode():
+    """'fork' on Linux (workers inherit the sector for free). 'spawn' on Windows
+    and macOS, where each sector is put in shared memory instead.
+    Override with the environment variable ASTROEYE_MP=fork|spawn."""
+    want = os.environ.get("ASTROEYE_MP", "").lower()
+    if want in ("fork", "spawn"):
+        return want
+    if sys.platform.startswith("linux") and "fork" in mp.get_all_start_methods():
+        return "fork"
+    return "spawn"
+
+
+def _attach(name, shape):
+    from multiprocessing import shared_memory
+    if _SHM.get("name") != name:
+        old = _SHM.pop("shm", None)
+        if old is not None:
+            old.close()
+        try:
+            shm = shared_memory.SharedMemory(name=name, track=False)   # Python 3.13+
+        except TypeError:
+            shm = shared_memory.SharedMemory(name=name)
+        _SHM.update(name=name, shm=shm, arr=np.ndarray(shape, np.float32, buffer=shm.buf))
+    return _SHM["arr"]
 
 
 def _tile_job(args):
     y0, y1, x0, x1, core, opts = args
-    s = _G["sector"]
-    t = s[y0 - _G["sy0"]: y1 - _G["sy0"], x0 - _G["sx0"]: x1 - _G["sx0"]]
+    if "shm" in opts:   # spawn mode (Windows/macOS)
+        s = _attach(opts["shm"], opts["shape"])
+        sy0, sx0 = opts["sy0"], opts["sx0"]
+    else:               # fork mode (Linux): inherited from the parent
+        s, sy0, sx0 = _G["sector"], _G["sy0"], _G["sx0"]
+    t = s[y0 - sy0: y1 - sy0, x0 - sx0: x1 - sx0]
     cat = detect.find_objects(np.array(t, dtype=np.float32), y0, x0, core,
                               nsigma=opts["nsigma"], min_area=opts["min_area"],
                               signed=opts["signed"])
@@ -106,6 +138,9 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
     bpp = budget.calibrate_bytes_per_px(np.nan_to_num(sample), nsigma)
     del sample
     sector_bpp = 8.0 * (2 if ref is not None else 1) + 4.0
+    mode = mp_mode()
+    if mode == "spawn":
+        sector_bpp += 4.0   # the sector is copied into shared memory
     # (compressed ASDF arrays were decompressed whole by the sample read above,
     #  so the free-RAM figure the plan uses already accounts for them)
     plan = budget.make_plan(shape, bpp, max_ram, max_cpu, workers, tile, sector, overlap,
@@ -133,6 +168,25 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
     if done:
         log(f"resuming: {len(done)}/{len(sectors)} sectors already done")
 
+    pool = None
+    if plan.workers > 1:
+        # fork: a fresh pool per sector inherits the sector for free.
+        # spawn: one pool for the whole run (starting Python workers is slow on
+        # Windows); each sector is handed over through shared memory.
+        if mode == "spawn":
+            pool = mp.get_context("spawn").Pool(plan.workers, initializer=guard.be_nice)
+    try:
+        return _run_sectors(**locals())
+    finally:
+        if pool is not None:
+            pool.terminate()
+            pool.join()
+
+
+def _run_sectors(img, outdir, ref, top, per_sector_keep, log, overlap, shape, plan, lim, db,
+                 run_key, done, ov_f, ov, ov_shape, sectors, signed, opts, peak_rss, t_start,
+                 bpp, mode, pool, **_):
+    from multiprocessing import shared_memory
     for si, core in enumerate(sectors, 1):
         if core in done:
             continue
@@ -144,9 +198,17 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
         if ref is not None:
             data -= read_window(ref, sy0, sy1, sx0, sx1)
         _G.update(sector=data, sy0=sy0, sx0=sx0)
+        shm = None
+        sopts = opts
+        if pool is not None and mode == "spawn":
+            shm = shared_memory.SharedMemory(create=True, size=max(1, data.nbytes))
+            shared = np.ndarray(data.shape, np.float32, buffer=shm.buf)
+            shared[...] = data
+            data = shared
+            sopts = dict(opts, shm=shm.name, shape=data.shape, sy0=sy0, sx0=sx0)
 
         # --- 3. parallel tiles, bounded in-flight, gated by RAM/temperature ---
-        jobs = [(*t, opts) for t in _tiles_in(core, plan.tile, overlap, shape)]
+        jobs = [(*t, sopts) for t in _tiles_in(core, plan.tile, overlap, shape)]
         cats = []
         if plan.workers <= 1 or len(jobs) == 1:
             for j in jobs:
@@ -158,8 +220,8 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
                 if c is not None:
                     cats.append(c)
         else:
-            ctx = mp.get_context("fork")
-            with ctx.Pool(plan.workers, initializer=guard.be_nice) as pool:
+            spool = pool or mp.get_context("fork").Pool(plan.workers, initializer=guard.be_nice)
+            try:
                 queue, pending = deque(jobs), deque()
                 while queue or pending:
                     # start tiles while there is a free worker AND RAM under the cap
@@ -170,12 +232,16 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
                             gc.collect(); time.sleep(0.5); lim.waits += 1
                             continue
                         lim.temp_check()
-                        pending.append(pool.apply_async(_tile_job, (queue.popleft(),)))
+                        pending.append(spool.apply_async(_tile_job, (queue.popleft(),)))
                     if pending:
                         c, rss = pending.popleft().get()
                         peak_rss = max(peak_rss, rss or 0)
                         if c is not None:
                             cats.append(c)
+            finally:
+                if spool is not pool:   # per-sector fork pool
+                    spool.terminate()
+                    spool.join()
         peak_rss = max(peak_rss, guard.rss_mb() or 0)
         lim.ok_to_start()  # sample system RAM once more
 
@@ -216,7 +282,12 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
             f"system RAM {lim.used_mb():.0f}/{lim.total:.0f} MB (cap {lim.cap:.0f})"
             + (f", cpu {temp:.0f} C" if temp else ""))
         _G.clear()
-        del data, cats
+        del data, cats, sub
+        if shm is not None:
+            del shared
+            gc.collect()
+            shm.close()
+            shm.unlink()
         gc.collect()
 
     # --- 6. rank everything together ---

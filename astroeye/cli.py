@@ -76,7 +76,9 @@ def main(argv=None):
     guard.be_nice()
 
     if a.cmd == "status":
-        print(f"CPU temp: {guard.cpu_temp_c()} C   RAM available: {guard.mem_available_mb():.0f} MB")
+        t = guard.cpu_temp_c()
+        print(f"CPU temp: {f'{t:.1f} C' if t is not None else 'not available on this system'}   "
+              f"RAM available: {guard.mem_available_mb():.0f} MB   mode: {__import__('astroeye.pipeline').pipeline.mp_mode()}")
         return 0
     if a.cmd == "auto":
         from .auto import Auto, MastArchive, parse_programs
