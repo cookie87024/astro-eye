@@ -58,7 +58,7 @@ def main(argv=None):
     au.add_argument("results", nargs="?", default="results")
     au.add_argument("--programs", default="1000-1300",
                     help="Roman program ids to watch (commissioning ones are 1006-1093)")
-    au.add_argument("--check-days", type=float, default=3.0, help="how often to ask MAST for new data")
+    au.add_argument("--check-days", type=float, default=1.0, help="how often to ask MAST for new data")
     au.add_argument("--show", action="store_true", help="print the queue status and exit")
     for k in ("--max-ram", "--max-cpu"):
         au.add_argument(k, type=float, default=90)

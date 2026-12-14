@@ -3,7 +3,7 @@
   python -m astroeye auto results            (or as a systemd service, see deploy/)
 
 Cycle:
-  1. Every `check_days` (default 3) ask MAST which Roman WFI products exist.
+  1. Every `check_days` (default 1, i.e. daily) ask MAST which Roman WFI products exist.
      New products are queued. Products whose listing changed since we analysed
      them (MAST reprocessed them, e.g. commissioning data was re-run with
      romancal 1.2.0) are queued again as a NEW VERSION.
@@ -103,7 +103,7 @@ class MastArchive:
 
 
 class Auto:
-    def __init__(self, results, archive, programs, check_days=3.0, scan_kwargs=None,
+    def __init__(self, results, archive, programs, check_days=1.0, scan_kwargs=None,
                  log=print, clock=time.time, sleep=time.sleep, max_tries=3):
         self.results, self.archive, self.programs = results, archive, list(programs)
         self.check_s = check_days * 86400

@@ -13,7 +13,7 @@ Wants=network-online.target
 [Service]
 User=pi
 WorkingDirectory=/home/pi/astro-eye
-ExecStart=/home/pi/astroeye-venv/bin/python -u -m astroeye auto /home/pi/astro-eye/results --check-days 3
+ExecStart=/home/pi/astroeye-venv/bin/python -u -m astroeye auto /home/pi/astro-eye/results --check-days 1
 Restart=always
 RestartSec=60
 Nice=10
