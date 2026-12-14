@@ -5,4 +5,4 @@
 # terms of the GNU General Public License, version 3 or (at your option) any later
 # version. It comes WITHOUT ANY WARRANTY. See the LICENSE file for details.
 """Astro eye: hunt for odd things in Nancy Grace Roman Space Telescope images on a Raspberry Pi 4B."""
-__version__ = "0.5.0"
+__version__ = "0.6.0"

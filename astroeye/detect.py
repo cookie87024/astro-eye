@@ -3,8 +3,13 @@
 All work happens on one tile (default 1024 px + 64 px overlap = ~4.6 MB float32),
 so peak memory per worker stays small no matter how big the image is.
 """
+import warnings
+
 import numpy as np
 from scipy import ndimage as ndi
+
+# Roman mosaics have big all-NaN areas outside the footprint; that is expected.
+warnings.filterwarnings("ignore", category=RuntimeWarning, message=r"(All-NaN slice|Mean of empty slice)")
 
 try:
     import sep
@@ -79,10 +84,16 @@ def find_objects(tile, y0, x0, core, nsigma=5.0, min_area=5, smooth=1.0, signed=
     images) both bright and dark residuals are detected.
     Returns a dict of 1-D numpy arrays, one entry per object.
     """
+    good = np.isfinite(tile)
+    if good.sum() < 100:
+        return None
     resid = tile - background(tile)
     resid = np.nan_to_num(resid, nan=0.0)
     det = ndi.gaussian_filter(resid, smooth) if smooth else resid
-    sig = robust_sigma(det)
+    # Noise from real pixels only. Roman L3 skycells are often mostly empty
+    # (NaN outside the visit's footprint); counting those zero-filled pixels
+    # made sigma 0 and threw the whole tile away.
+    sig = robust_sigma(det[good])
     if not np.isfinite(sig) or sig <= 0:
         return None
     signs = (1, -1) if signed else (1,)
