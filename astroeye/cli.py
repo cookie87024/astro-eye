@@ -4,6 +4,7 @@
   python -m astroeye diff NEW REF                   transients between two epochs (same grid)
   python -m astroeye mast --target "M 42"           search MAST and scan results, streaming
   python -m astroeye plan FILE                      show how it would split FILE on this machine
+  python -m astroeye auto results                   autonomous: every public Roman image, forever
   python -m astroeye review results                 label candidates in a browser, re-rank
   python -m astroeye status                         Pi temperature / RAM check
 """
@@ -53,6 +54,15 @@ def main(argv=None):
     m.add_argument("--suffix", default="_cal.asdf")
     m.add_argument("--download", action="store_true", help="copy to RAM disk first instead of remote reads")
     sub.add_parser("status")
+    au = sub.add_parser("auto", help="run forever: analyse every public Roman image, re-check every few days")
+    au.add_argument("results", nargs="?", default="results")
+    au.add_argument("--programs", default="1000-1300",
+                    help="Roman program ids to watch (commissioning ones are 1006-1093)")
+    au.add_argument("--check-days", type=float, default=3.0, help="how often to ask MAST for new data")
+    au.add_argument("--show", action="store_true", help="print the queue status and exit")
+    for k in ("--max-ram", "--max-cpu"):
+        au.add_argument(k, type=float, default=90)
+    au.add_argument("--hot", type=float, default=75.0)
     rv = sub.add_parser("review", help="web page to label candidates; re-ranks from your labels")
     rv.add_argument("results", nargs="?", default="results")
     rv.add_argument("--port", type=int, default=8765)
@@ -67,6 +77,15 @@ def main(argv=None):
 
     if a.cmd == "status":
         print(f"CPU temp: {guard.cpu_temp_c()} C   RAM available: {guard.mem_available_mb():.0f} MB")
+        return 0
+    if a.cmd == "auto":
+        from .auto import Auto, MastArchive, parse_programs
+        kw = dict(max_ram=a.max_ram / 100, max_cpu=a.max_cpu / 100, hot_c=a.hot)
+        progs = parse_programs(a.programs)
+        if a.show:
+            print(Auto(a.results, None, progs, a.check_days).status())
+            return 0
+        Auto(a.results, MastArchive(), progs, a.check_days, scan_kwargs=kw).run_forever()
         return 0
     if a.cmd == "review":
         from .review import serve

@@ -1,0 +1,23 @@
+# Runs Astro eye's autonomous mode in the background, starts at boot,
+# restarts itself if it crashes. Install (adjust paths/user if yours differ):
+#   sudo cp deploy/astroeye-auto.service /etc/systemd/system/
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now astroeye-auto
+# Watch it:   journalctl -u astroeye-auto -f
+# Queue:      ~/astroeye-venv/bin/python -m astroeye auto ~/astro-eye/results --show
+[Unit]
+Description=Astro eye: autonomous Roman image analysis
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/astro-eye
+ExecStart=/home/pi/astroeye-venv/bin/python -u -m astroeye auto /home/pi/astro-eye/results --check-days 3
+Restart=always
+RestartSec=60
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

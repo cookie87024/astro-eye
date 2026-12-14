@@ -92,7 +92,7 @@ class _Limiter:
 
 def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64, nsigma=5.0,
         min_area=5, top=30, per_sector_keep=500, db_path=None, log=print, hot_c=75.0,
-        max_ram=0.90, max_cpu=0.90, total_mb=None, resume=True):
+        max_ram=0.90, max_cpu=0.90, total_mb=None, resume=True, version=""):
     os.makedirs(os.path.join(outdir, "cutouts"), exist_ok=True)
     t_start = time.time()
     shape = img.shape
@@ -117,7 +117,7 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
     # --- bookkeeping: DB, resume key, overview canvas ---
     db = store.connect(db_path or os.path.join(outdir, "astroeye.sqlite"))
     key_src = json.dumps([img.name, None if ref is None else ref.name, shape, plan.sector,
-                          nsigma, min_area])
+                          nsigma, min_area, version])
     run_key = hashlib.sha1(key_src.encode()).hexdigest()[:12]
     done = store.done_sectors(db, run_key) if resume else set()
     ov_f = max(1, math.ceil(max(shape) / 4000))          # overview <= 4000 px wide

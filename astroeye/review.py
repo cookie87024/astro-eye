@@ -92,6 +92,8 @@ class Review:
         self.cache_dir = os.path.join(outdir, "review_cutouts")
         os.makedirs(self.cache_dir, exist_ok=True)
         self.dirty, self.last_train = True, 0.0
+        from . import store
+        store.connect(db_path).close()    # creates tables added by newer versions
         self.reload()
 
     def db(self):
@@ -101,7 +103,8 @@ class Review:
 
     def reload(self):
         with self.db() as d:
-            self.rows = [dict(r) for r in d.execute("SELECT * FROM objects")]
+            self.rows = [dict(r) for r in d.execute(
+                "SELECT * FROM objects WHERE run_key NOT IN (SELECT run_key FROM superseded)")]
             self.runs = {r["run_key"]: dict(r) for r in d.execute("SELECT * FROM runs")}
             self.labels = {(r["run_key"], round(r["y"], 1), round(r["x"], 1)): r["label"]
                            for r in d.execute("SELECT * FROM labels")}
@@ -126,6 +129,14 @@ class Review:
             self.dirty = True
 
     def listing(self, mode, offset, n):
+        try:   # autonomous mode keeps adding results: pick them up
+            mt = os.path.getmtime(self.db_path)
+            if mt > getattr(self, "_mtime", 0) + 1 and time.time() - self.last_train > 60:
+                self._mtime = mt
+                with self.lock:
+                    self.reload()
+        except OSError:
+            pass
         with self.lock:
             if self.dirty:
                 self.retrain()   # < 1 s for tens of thousands of candidates

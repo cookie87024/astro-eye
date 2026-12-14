@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS objects(run_key TEXT, sector INT, y REAL, x REAL, are
   score REAL, why TEXT, tags TEXT, cutout TEXT,
   a REAL, b REAL, offset REAL, sharpness REAL, cover REAL, cover_flux REAL, gini REAL,
   blendiness REAL, centre_on INT);
+CREATE TABLE IF NOT EXISTS superseded(run_key TEXT PRIMARY KEY, by_run_key TEXT, t REAL);
 CREATE TABLE IF NOT EXISTS labels(run_key TEXT, y REAL, x REAL, label INT, t REAL,
   PRIMARY KEY(run_key, y, x));
 CREATE INDEX IF NOT EXISTS obj_score ON objects(run_key, score DESC);
@@ -73,4 +74,20 @@ def save_run(db, run_key, image, ref_image, meta, shape, plan, seconds, peak_rss
     db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,?)",
                (run_key, time.time(), image, ref_image, json.dumps(meta), json.dumps(list(shape)),
                 json.dumps(plan), seconds, peak_rss, system_peak, max_temp))
+    db.commit()
+
+
+def supersede(db, old_key, new_key, match_px=3.0):
+    """A newer version of the same image was analysed: hide the old run's
+    candidates and carry your labels over to the matching new objects."""
+    import time as _t
+    db.execute("INSERT OR REPLACE INTO superseded VALUES(?,?,?)", (old_key, new_key, _t.time()))
+    for lab in db.execute("SELECT y, x, label FROM labels WHERE run_key=?", (old_key,)).fetchall():
+        y, x, label = lab[0], lab[1], lab[2]
+        m = db.execute("SELECT y, x FROM objects WHERE run_key=? AND abs(y-?)<=? AND abs(x-?)<=? "
+                       "ORDER BY (y-?)*(y-?)+(x-?)*(x-?) LIMIT 1",
+                       (new_key, y, match_px, x, match_px, y, y, x, x)).fetchone()
+        if m:
+            db.execute("INSERT OR IGNORE INTO labels VALUES(?,?,?,?,?)",
+                       (new_key, round(m[0], 1), round(m[1], 1), label, _t.time()))
     db.commit()

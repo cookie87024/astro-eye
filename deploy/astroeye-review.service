@@ -1,0 +1,17 @@
+# The review page, always on at http://<pi-address>:8765
+#   sudo cp deploy/astroeye-review.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now astroeye-review
+[Unit]
+Description=Astro eye review page
+After=network-online.target
+
+[Service]
+User=pi
+WorkingDirectory=/home/pi/astro-eye
+ExecStart=/home/pi/astroeye-venv/bin/python -u -m astroeye review /home/pi/astro-eye/results
+Restart=always
+RestartSec=30
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

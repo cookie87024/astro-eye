@@ -1,6 +1,6 @@
 # Astro eye: hunting odd things in Roman Space Telescope images on a Raspberry Pi 4B
 
-Version 0.4: review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images,
+Version 0.5: autonomous mode (every public Roman image, re-checked every 3 days). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images,
 **not yet on real Roman data or on a real Pi** (see "What is a guess").
 
 ## The data (as of Dec 2026)
@@ -78,6 +78,30 @@ larger tiles (fewer edge effects) rather than to idle buffers.
    `lopsided` (tails, mergers, jets), `huge`, `spike`, `blend` (touching sources, damped).
 2. **Changes between two epochs** (`diff`): subtracts two images on the same pixel grid
    (L3 skycells are) and reports `brightened` / `faded` / `mover_pair` (asteroids).
+
+## Autonomous mode: leave it running
+
+```bash
+python -m astroeye auto results            # runs forever
+python -m astroeye auto results --show     # what's queued / done / failed
+```
+
+- Every **3 days** (`--check-days`) it asks MAST for all public Roman WFI products of the
+  watched programs (`--programs`, default 1000-1300; commissioning is 1006-1093).
+- New products are queued: **L3 mosaics first, then L2 detector images, biggest first**.
+  Raw L1 ramps, catalogues and guide-star files are skipped.
+- Each image is streamed from MAST and analysed at full resolution, sector by sector.
+- **New versions:** MAST reprocesses data (commissioning was re-run with romancal 1.2.0).
+  When a product's listing changes, it is analysed again; the old version's candidates
+  are hidden in the review page and your labels move to the matching new objects.
+- Products that disappear from MAST are marked withdrawn. Failed downloads are retried.
+- All state is in `results/astroeye.sqlite`: reboots and power cuts just resume.
+- To run it at boot as a background service, plus the review page always on:
+  see [deploy/](deploy/) (`sudo systemctl enable --now astroeye-auto astroeye-review`).
+
+Guesses to check on the first real run: that MAST accepts `program=` searches for
+`roman_wfi`, and the file-name rules for L3/L2 in `astroeye/auto.py` (`LEVEL_RULES`).
+The log says how many usable products each check found; if it says 0, those need fixing.
 
 ## Review page: teach it what is interesting
 
