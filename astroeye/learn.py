@@ -54,7 +54,7 @@ def rerank(rows, labels, weight=0.6):
         y = [l for _, l in li]
         if len(li) < 50:   # few labels: a simple, hard-to-overfit linear model
             from sklearn.linear_model import LogisticRegression
-            clf = LogisticRegression(C=1.0, class_weight="balanced", max_iter=1000)
+            clf = LogisticRegression(class_weight="balanced", max_iter=1000)
             kind = "linear model"
         else:
             from sklearn.ensemble import HistGradientBoostingClassifier

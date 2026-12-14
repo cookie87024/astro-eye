@@ -46,19 +46,27 @@ main{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:
 <select id="mode"><option value="top">Most interesting first</option>
 <option value="unsure">Model is unsure (teaches it fastest)</option>
 <option value="interesting">My interesting list</option></select>
+<label>Curve <select id="st"><option>asinh</option><option>linear</option><option>log</option><option>sqrt</option></select></label>
+<label>Black level <select id="lo"><option value="1">1%</option><option value="5" selected>5%</option><option value="20">20%</option><option value="50">50%</option></select></label>
+<label>White level <select id="hi"><option value="99">99% (faint pops)</option><option value="99.7" selected>99.7%</option><option value="99.9">99.9%</option><option value="100">100% (bright detail)</option></select></label>
+<label>Zoom <select id="zm"><option value="96">wide</option><option value="48" selected>normal</option><option value="24">close</option><option value="12">very close</option></select></label>
 <button id="more">Next page</button><span id="stats"></span>
 <span id="help" style="color:var(--mut)">Keys: arrows move, I interesting, B boring, U clear label</span></header>
 <main id="grid"></main>
 <script>
 let items=[],sel=0,offset=0;
 const $=s=>document.querySelector(s);
+const V=['st','lo','hi','zm'];
+V.forEach(k=>{const v=localStorage.getItem('ae_'+k);if(v)$('#'+k).value=v;
+  $('#'+k).onchange=()=>{localStorage.setItem('ae_'+k,$('#'+k).value);render()}});
+function view(){return V.map(k=>k+'='+encodeURIComponent($('#'+k).value)).join('&')}
 async function load(reset){ if(reset){offset=0}
   const r=await fetch(`api/list?mode=${$('#mode').value}&offset=${offset}&n=24`);const d=await r.json();
   items=d.items;sel=0;$('#stats').textContent=d.stats;render();}
 function render(){const g=$('#grid');g.innerHTML='';
   items.forEach((it,i)=>{const c=document.createElement('div');
    c.className='card'+(i==sel?' sel':'')+(it.label===1?' l1':it.label===0?' l0':'');
-   c.innerHTML=`<img loading="lazy" src="cutout?run=${it.run_key}&y=${it.y}&x=${it.x}">
+   c.innerHTML=`<img loading="lazy" src="cutout?run=${it.run_key}&y=${it.y}&x=${it.x}&${view()}">
    <div class="meta">#${offset+i+1} score ${it.rank_score.toFixed(2)}${it.p!=null?' · P(interesting) '+it.p.toFixed(2):''}
    <br><span class="tags">${it.tags||'no tag'}</span> · y ${it.y.toFixed(0)} x ${it.x.toFixed(0)} · ${it.image}</div>
    <div class="row"><button class="yes">Interesting</button><button class="no">Boring</button></div>`;
@@ -146,8 +154,10 @@ class Review:
         r = self.rows[i]
         return (r["run_key"], round(r["y"], 1), round(r["x"], 1))
 
-    def cutout(self, run_key, y, x):
-        name = f"{run_key}_{int(y)}_{int(x)}.png"
+    def cutout(self, run_key, y, x, mode="asinh", lo=5.0, hi=99.7, half=48):
+        mode = mode if mode in viz.STRETCHES else "asinh"
+        lo, hi, half = min(max(lo, 0), 99), min(max(hi, lo + 0.1), 100), int(min(max(half, 6), 256))
+        name = f"{run_key}_{int(y)}_{int(x)}_{mode}_{lo:g}_{hi:g}_{half}.png"
         path = os.path.join(self.cache_dir, name)
         if not os.path.exists(path):
             run = self.runs.get(run_key)
@@ -164,7 +174,8 @@ class Review:
                             self.images[run["image"] + "|ref"] = open_any(run["ref_image"])
                     img = self.images[run["image"]]
                     ref = self.images.get(run["image"] + "|ref")
-                    viz.cutout_png(img.data, y, x, path, ref=None if ref is None else ref.data)
+                    viz.cutout_png(img.data, y, x, path, half=half, ref=None if ref is None else ref.data,
+                                   mode=mode, lo_pct=lo, hi_pct=hi)
             except Exception:
                 return None
         with open(path, "rb") as f:
@@ -197,7 +208,9 @@ def serve(results_dir, host="0.0.0.0", port=8765, db_name="astroeye.sqlite"):
                 d = rv.listing(q.get("mode", "top"), int(q.get("offset", 0)), int(q.get("n", 24)))
                 return self._send(200, json.dumps(d).encode(), "application/json")
             if u.path == "/cutout":
-                png = rv.cutout(q.get("run", ""), float(q.get("y", 0)), float(q.get("x", 0)))
+                png = rv.cutout(q.get("run", ""), float(q.get("y", 0)), float(q.get("x", 0)),
+                                q.get("st", "asinh"), float(q.get("lo", 5)), float(q.get("hi", 99.7)),
+                                int(q.get("zm", 48)))
                 if png is None:
                     return self._send(404, b"no cutout", "text/plain")
                 return self._send(200, png, "image/png")

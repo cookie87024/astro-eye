@@ -92,6 +92,8 @@ python -m astroeye review results      # then open http://<your-pi-address>:8765
 - Cards show each candidate's cutout; click **Interesting** / **Boring** or press `I` / `B`.
 - After every label the ranking is re-learned in under a second:
   1 example = "more like this"; 3+ of each = a linear model; 50+ = gradient-boosted trees.
+- Display controls like Hubble's AnomalyMatch has: **curve** (asinh/linear/log/sqrt), **black level**,
+  **white level** (lower = faint structure pops) and **zoom**. Your choice is remembered in the browser.
 - **Model is unsure** mode shows the objects it can't decide on: labelling those teaches it fastest.
 - **My interesting list** + `/api/export` (CSV) for your finds. Labels live in the same SQLite file.
 

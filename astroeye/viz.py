@@ -3,30 +3,46 @@ import numpy as np
 from PIL import Image as PILImage, ImageDraw
 
 
-def stretch(a, lo=None, hi=None):
+STRETCHES = ("asinh", "linear", "log", "sqrt")
+
+
+def stretch(a, lo=None, hi=None, mode="asinh", lo_pct=5.0, hi_pct=99.7):
+    """Map pixel values to 0-255. lo_pct sets the black level (higher = darker
+    background), hi_pct the white level (lower = faint things brighter),
+    mode the curve between them (asinh/log/sqrt lift faint detail)."""
     a = np.nan_to_num(np.asarray(a, dtype=np.float32), nan=0.0)
     if lo is None:
-        lo, hi = np.percentile(a, [5, 99.7])
+        lo, hi = np.percentile(a, [lo_pct, hi_pct])
     x = np.clip((a - lo) / max(hi - lo, 1e-9), 0, 1)
-    x = np.arcsinh(10 * x) / np.arcsinh(10)
+    if mode == "asinh":
+        x = np.arcsinh(10 * x) / np.arcsinh(10)
+    elif mode == "log":
+        x = np.log1p(1000 * x) / np.log1p(1000)
+    elif mode == "sqrt":
+        x = np.sqrt(x)
     return (x * 255).astype(np.uint8)
 
 
-def cutout_png(img_data, y, x, path, half=48, scale=3, ref=None):
+def cutout_png(img_data, y, x, path, half=48, scale=None, ref=None, mode="asinh",
+               lo_pct=5.0, hi_pct=99.7, size=288):
+    """PNG around (y, x). half = half-width in image pixels (zoom); the PNG is
+    scaled up to about `size` px per panel. With ref: new | reference | difference."""
     ny, nx = img_data.shape[-2:]
     y0, y1 = max(0, int(y) - half), min(ny, int(y) + half)
     x0, x1 = max(0, int(x) - half), min(nx, int(x) + half)
     panels = [np.asarray(img_data[y0:y1, x0:x1], dtype=np.float32)]
-    if ref is not None:  # side by side: new | reference | difference
+    if ref is not None:
         r = np.asarray(ref[y0:y1, x0:x1], dtype=np.float32)
         panels += [r, panels[0] - r]
-    ims = [PILImage.fromarray(stretch(p)[::-1]) for p in panels]  # flip so north is up-ish
+    ims = [PILImage.fromarray(stretch(p, mode=mode, lo_pct=lo_pct, hi_pct=hi_pct)[::-1])
+           for p in panels]  # flip so north is up-ish
     w = sum(i.width for i in ims) + 4 * (len(ims) - 1)
     canvas = PILImage.new("L", (w, ims[0].height), 0)
     off = 0
     for im in ims:
         canvas.paste(im, (off, 0))
         off += im.width + 4
+    scale = scale or max(1, size // max(1, 2 * half))
     canvas = canvas.resize((canvas.width * scale, canvas.height * scale), PILImage.NEAREST)
     canvas.save(path)
 
