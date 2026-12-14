@@ -129,11 +129,19 @@ from #9 to the first unlabelled spot.
 ## Install on the Pi (Raspberry Pi OS 64-bit)
 
 ```bash
-sudo apt install python3-venv python3-dev
+sudo apt update && sudo apt install -y git python3-venv python3-dev
+# private repo: sign in when asked (GitHub username + a personal access token as the password),
+# or install the GitHub CLI and run `gh auth login` first
+git clone https://github.com/cookie87024/astro-eye ~/astro-eye
+cd ~/astro-eye
 python3 -m venv ~/astroeye-venv && source ~/astroeye-venv/bin/activate
-pip install -r requirements.txt     # numpy/scipy/astropy have ARM64 wheels
-python -m pytest -q tests           # makes synthetic images in /tmp and checks recovery
+pip install -r requirements.txt     # numpy/scipy/astropy/sep have ARM64 wheels
+python -m pytest -q tests           # makes synthetic images in /tmp and checks recovery (a few minutes)
+python -m astroeye status           # CPU temperature + free RAM
 ```
+
+The services in `deploy/` assume the user `pi` and the paths above. If your Pi user has another
+name, replace `pi` / `/home/pi` in both `.service` files before installing them.
 
 ## Use
 
