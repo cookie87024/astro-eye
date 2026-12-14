@@ -1,0 +1,14 @@
+numpy>=1.26
+scipy>=1.11
+astropy>=6.0
+asdf>=3.0
+lz4            # Roman ASDF arrays are lz4-compressed
+psutil
+pillow
+scikit-learn   # optional: Isolation Forest outlier score
+astroquery>=0.4.12   # MAST search + remote reading of Roman files
+fsspec
+aiohttp
+roman_datamodels     # optional but recommended: understands Roman file metadata
+gwcs
+pytest
