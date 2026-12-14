@@ -143,33 +143,6 @@ python -m astroeye status           # CPU temperature + free RAM
 The services in `deploy/` assume the user `pi` and the paths above. If your Pi user has another
 name, replace `pi` / `/home/pi` in both `.service` files before installing them.
 
-## Install on Windows 10/11
-
-Everything is plain Python, so it runs on Windows too (tested automatically on Windows
-by GitHub Actions on every push). Install [Python 3.11 or newer](https://www.python.org/downloads/)
-(tick "Add python.exe to PATH") and [Git for Windows](https://git-scm.com/download/win), then in PowerShell:
-
-```powershell
-git clone https://github.com/cookie87024/astro-eye $HOME\astro-eye
-cd $HOME\astro-eye
-powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1
-# optional: run autonomous mode + review page in the background, starting at log-on
-powershell -ExecutionPolicy Bypass -File deploy\windows\register-tasks.ps1
-```
-
-Then use the same commands as below with `$HOME\astroeye-venv\Scripts\python.exe -m astroeye ...`
-(or activate the venv with `$HOME\astroeye-venv\Scripts\Activate.ps1` and use `python -m astroeye ...`).
-
-Differences from the Pi:
-- **Workers share memory differently.** Windows cannot fork processes, so each sector is placed
-  in shared memory for the workers (`python -m astroeye status` shows `mode: spawn`). Results are
-  identical; the sector plan budgets a little extra RAM for it.
-- **No temperature pause.** Windows does not let normal programs read the CPU temperature;
-  PCs and laptops throttle themselves safely. The 90% RAM cap still applies.
-- Runs at "below normal" priority, so the PC stays usable while it works.
-- The review page is set to `localhost` only by the Windows task; use `--host 0.0.0.0` to reach it
-  from your phone (Windows Firewall will ask).
-
 ## Use
 
 ```bash
@@ -222,6 +195,35 @@ Rubin search their images and what we borrow from them.
 - Score thresholds were tuned on fake images; real Roman images (crowded fields,
   diffraction spikes, detector artifacts) will need retuning.
 - Pi speed numbers are estimates.
+
+## Optional: try it on Windows (no Raspberry Pi needed)
+
+Astro eye is built for the **Raspberry Pi 4B**, and that remains the main target. If you are
+curious and don't have a Pi, this optional version runs the same code on a Windows 10/11 PC
+(it is tested automatically on Windows by GitHub Actions on every push, but day-to-day
+development happens on the Pi). Install [Python 3.11 or newer](https://www.python.org/downloads/)
+(tick "Add python.exe to PATH") and [Git for Windows](https://git-scm.com/download/win), then in PowerShell:
+
+```powershell
+git clone https://github.com/cookie87024/astro-eye $HOME\astro-eye
+cd $HOME\astro-eye
+powershell -ExecutionPolicy Bypass -File deploy\windows\install.ps1
+# optional: run autonomous mode + review page in the background, starting at log-on
+powershell -ExecutionPolicy Bypass -File deploy\windows\register-tasks.ps1
+```
+
+Then use the same commands as below with `$HOME\astroeye-venv\Scripts\python.exe -m astroeye ...`
+(or activate the venv with `$HOME\astroeye-venv\Scripts\Activate.ps1` and use `python -m astroeye ...`).
+
+Differences from the Pi:
+- **Workers share memory differently.** Windows cannot fork processes, so each sector is placed
+  in shared memory for the workers (`python -m astroeye status` shows `mode: spawn`). Results are
+  identical; the sector plan budgets a little extra RAM for it.
+- **No temperature pause.** Windows does not let normal programs read the CPU temperature;
+  PCs and laptops throttle themselves safely. The 90% RAM cap still applies.
+- Runs at "below normal" priority, so the PC stays usable while it works.
+- The review page is set to `localhost` only by the Windows task; use `--host 0.0.0.0` to reach it
+  from your phone (Windows Firewall will ask).
 
 ## Credits and acknowledgements
 
