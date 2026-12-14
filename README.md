@@ -187,3 +187,54 @@ Rubin search their images and what we borrow from them.
 - Score thresholds were tuned on fake images; real Roman images (crowded fields,
   diffraction spikes, detector artifacts) will need retuning.
 - Pi speed numbers are estimates.
+
+## Credits and acknowledgements
+
+**Astro eye** is created and maintained by **Cookie** ([@cookie87024](https://github.com/cookie87024)),
+with code written together with Claude (Anthropic).
+
+**Data.** This project analyses data from the **NASA Nancy Grace Roman Space Telescope**,
+obtained from the Mikulski Archive for Space Telescopes (**MAST**) at the Space Telescope
+Science Institute (STScI), which is operated by the Association of Universities for Research
+in Astronomy, Inc., under NASA contract. Roman is managed by NASA Goddard Space Flight Center
+with JPL, Caltech/IPAC and STScI. If you publish results found with Astro eye, please follow
+the [MAST data-use acknowledgement guidance](https://archive.stsci.edu/publishing/mission-acknowledgements)
+and cite the Roman datasets you used. Simulated test images in the docs are synthetic and made
+by `tests/make_synthetic.py`.
+
+**Software this project stands on** (thank you to all their developers):
+- [NumPy](https://numpy.org), [SciPy](https://scipy.org), [scikit-learn](https://scikit-learn.org),
+  [Pillow](https://python-pillow.org), [psutil](https://github.com/giampaolo/psutil)
+- [Astropy](https://www.astropy.org) (Astropy Collaboration 2013, 2018, 2022),
+  [astroquery](https://github.com/astropy/astroquery) (Ginsburg et al. 2019)
+- [ASDF](https://github.com/asdf-format/asdf), [roman_datamodels](https://github.com/spacetelescope/roman_datamodels)
+  and [romancal](https://github.com/spacetelescope/romancal) by STScI
+- [SEP](https://github.com/kbarbary/sep) (Barbary 2016), the library version of
+  **Source Extractor** (Bertin & Arnouts 1996), used for detection and deblending
+
+**Ideas and methods we learned from** (details in [docs/how-the-pros-do-it.md](docs/how-the-pros-do-it.md)):
+- **AnomalyMatch** (ESA/NASA; arXiv:2505.03508): active-learning anomaly search in 100 million
+  Hubble cutouts, the model for our review page
+- **Euclid Q1 strong-lens discovery engine** (Euclid Collaboration; arXiv:2503.15328) and the
+  **Space Warps / Zooniverse** volunteers: machines rank, people confirm
+- **Rubin Observatory / LSST** pipelines: difference imaging for things that change
+- **Astronomaly** (Lochner & Bassett 2021): an open-source framework for active anomaly detection
+- The Roman science teams and the **Roman Galaxy Zoo** project
+
+## License
+
+Astro eye is **free software**: you can redistribute it and/or modify it under the terms of
+the **GNU General Public License** as published by the Free Software Foundation, either
+**version 3** of the License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful, but **WITHOUT ANY WARRANTY**;
+without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with this program
+(the [LICENSE](LICENSE) file). If not, see <https://www.gnu.org/licenses/>.
+
+SPDX-License-Identifier: GPL-3.0-or-later
+
+Roman data themselves are public NASA data and are not covered by this license.
+
