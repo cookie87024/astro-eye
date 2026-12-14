@@ -4,6 +4,7 @@
   python -m astroeye diff NEW REF                   transients between two epochs (same grid)
   python -m astroeye mast --target "M 42"           search MAST and scan results, streaming
   python -m astroeye plan FILE                      show how it would split FILE on this machine
+  python -m astroeye review results                 label candidates in a browser, re-rank
   python -m astroeye status                         Pi temperature / RAM check
 """
 import argparse
@@ -52,6 +53,10 @@ def main(argv=None):
     m.add_argument("--suffix", default="_cal.asdf")
     m.add_argument("--download", action="store_true", help="copy to RAM disk first instead of remote reads")
     sub.add_parser("status")
+    rv = sub.add_parser("review", help="web page to label candidates; re-ranks from your labels")
+    rv.add_argument("results", nargs="?", default="results")
+    rv.add_argument("--port", type=int, default=8765)
+    rv.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = reachable from your home network")
     pl = sub.add_parser("plan", help="show the sector/tile plan for a file without running")
     pl.add_argument("file"); _common(pl)
     a = ap.parse_args(argv)
@@ -62,6 +67,10 @@ def main(argv=None):
 
     if a.cmd == "status":
         print(f"CPU temp: {guard.cpu_temp_c()} C   RAM available: {guard.mem_available_mb():.0f} MB")
+        return 0
+    if a.cmd == "review":
+        from .review import serve
+        serve(a.results, a.host, a.port)
         return 0
     if a.cmd == "plan":
         import numpy as np

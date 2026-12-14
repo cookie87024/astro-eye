@@ -15,14 +15,25 @@ CREATE TABLE IF NOT EXISTS sectors(run_key TEXT, y0 INT, y1 INT, x0 INT, x1 INT,
   n_objects INT, seconds REAL, PRIMARY KEY(run_key, y0, x0));
 CREATE TABLE IF NOT EXISTS objects(run_key TEXT, sector INT, y REAL, x REAL, area REAL,
   flux REAL, peak_snr REAL, elong REAL, theta REAL, asym REAL, npeaks INT, sign INT,
-  score REAL, why TEXT, tags TEXT, cutout TEXT);
+  score REAL, why TEXT, tags TEXT, cutout TEXT,
+  a REAL, b REAL, offset REAL, sharpness REAL, cover REAL, cover_flux REAL, gini REAL,
+  blendiness REAL, centre_on INT);
+CREATE TABLE IF NOT EXISTS labels(run_key TEXT, y REAL, x REAL, label INT, t REAL,
+  PRIMARY KEY(run_key, y, x));
 CREATE INDEX IF NOT EXISTS obj_score ON objects(run_key, score DESC);
 """
 
 
+EXTRA = ["a", "b", "offset", "sharpness", "cover", "cover_flux", "gini", "blendiness", "centre_on"]
+
+
 def connect(path):
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=30)
     db.executescript(SCHEMA)
+    have = {r[1] for r in db.execute("PRAGMA table_info(objects)")}
+    for c in EXTRA:   # upgrade databases made by v0.3
+        if c not in have:
+            db.execute(f"ALTER TABLE objects ADD COLUMN {c} REAL")
     db.row_factory = sqlite3.Row
     return db
 
@@ -43,9 +54,12 @@ def save_objects(db, run_key, sector, cat, scores, why, tags, order, cutouts):
     rows = [(run_key, sector, float(cat["y"][i]), float(cat["x"][i]), float(cat["area"][i]),
              float(cat["flux"][i]), float(cat["peak_snr"][i]), float(cat["elong"][i]),
              float(cat["theta"][i]), float(cat["asym"][i]), int(cat["npeaks"][i]),
-             int(cat["sign"][i]), float(scores[i]), why[i], tags[i], cutouts.get(int(i), ""))
+             int(cat["sign"][i]), float(scores[i]), why[i], tags[i], cutouts.get(int(i), ""),
+             *[float(cat[c][i]) for c in EXTRA])
             for i in order]
-    db.executemany("INSERT INTO objects VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    cols = ("run_key,sector,y,x,area,flux,peak_snr,elong,theta,asym,npeaks,sign,score,why,tags,cutout,"
+            + ",".join(EXTRA))
+    db.executemany(f"INSERT INTO objects({cols}) VALUES({','.join('?' * (16 + len(EXTRA)))})", rows)
     # committed together with mark_sector
 
 

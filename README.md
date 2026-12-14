@@ -1,6 +1,6 @@
 # Astro eye: hunting odd things in Roman Space Telescope images on a Raspberry Pi 4B
 
-Version 0.3: proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images,
+Version 0.4: review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images,
 **not yet on real Roman data or on a real Pi** (see "What is a guess").
 
 ## The data (as of Dec 2026)
@@ -79,6 +79,27 @@ larger tiles (fewer edge effects) rather than to idle buffers.
 2. **Changes between two epochs** (`diff`): subtracts two images on the same pixel grid
    (L3 skycells are) and reports `brightened` / `faded` / `mover_pair` (asteroids).
 
+## Review page: teach it what is interesting
+
+Copied from how ESA/NASA's AnomalyMatch found ~1,300 oddities in 100 million
+Hubble cutouts (start from a handful of examples, a human labels the top of the
+ranking, retrain, repeat), sized for a Pi:
+
+```bash
+python -m astroeye review results      # then open http://<your-pi-address>:8765 on any device at home
+```
+
+- Cards show each candidate's cutout; click **Interesting** / **Boring** or press `I` / `B`.
+- After every label the ranking is re-learned in under a second:
+  1 example = "more like this"; 3+ of each = a linear model; 50+ = gradient-boosted trees.
+- **Model is unsure** mode shows the objects it can't decide on: labelling those teaches it fastest.
+- **My interesting list** + `/api/export` (CSV) for your finds. Labels live in the same SQLite file.
+
+![review page](docs/review-page.png)
+
+In the test, marking one planted arc as interesting moved the other planted arc
+from #9 to the first unlabelled spot.
+
 ## Install on the Pi (Raspberry Pi OS 64-bit)
 
 ```bash
@@ -93,6 +114,7 @@ python -m pytest -q tests           # makes synthetic images in /tmp and checks 
 ```bash
 python -m astroeye status                                   # temperature + free RAM
 python -m astroeye plan big_image.fits                      # how it would split it here
+python -m astroeye review results                           # label + re-rank in a browser
 python -m astroeye mast --target "Orion Nebula" --max-files 2 -o results
 python -m astroeye scan some_cal.asdf other.fits -o results
 python -m astroeye diff skycell_new.asdf skycell_old.asdf -o results

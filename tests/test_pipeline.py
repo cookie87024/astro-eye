@@ -71,3 +71,26 @@ def test_giant_image_in_sectors_with_resume(tmp_path):
         res2 = run(img, out, sector=2700, total_mb=4000, log=logs.append)
     assert any("9/9 sectors already done" in str(m) for m in logs)
     assert res2["top"][:5] == res["top"][:5]
+
+
+def test_review_learns_from_labels(synth, tmp_path):
+    """Mark one planted arc-like object interesting and a few others boring:
+    the learner must push similar objects up (AnomalyMatch-style loop)."""
+    import numpy as np
+    from astroeye import learn
+    rng = np.random.default_rng(0)
+    rows = []
+    for i in range(300):   # ordinary objects
+        rows.append(dict(run_key="r", y=float(i), x=0.0, area=rng.uniform(20, 80), flux=rng.uniform(50, 500),
+                         peak_snr=rng.uniform(10, 500), elong=rng.uniform(1, 2), asym=rng.uniform(0, .2),
+                         npeaks=1, a=2.0, b=1.5, offset=.1, sharpness=.05, cover=1.0, cover_flux=.8,
+                         gini=.6, blendiness=.3, centre_on=1, score=rng.uniform(0, 5)))
+    for i in range(5):     # hidden ring-like objects with a low original score
+        rows.append(dict(run_key="r", y=1000.0 + i, x=0.0, area=900.0, flux=3000.0, peak_snr=300.0,
+                         elong=1.3, asym=.9, npeaks=4, a=15.0, b=12.0, offset=1.0, sharpness=.01,
+                         cover=.95, cover_flux=.9, gini=.6, blendiness=.2, centre_on=0, score=1.0))
+    labels = {("r", 1000.0, 0.0): 1, ("r", 0.0, 0.0): 0, ("r", 1.0, 0.0): 0}
+    new, p, method = learn.rerank(rows, labels)
+    order = list(np.argsort(-new))
+    # the 4 unlabelled rings are now right behind the labelled one
+    assert set(order[1:5]) == {301, 302, 303, 304}, (order[:8], method)
