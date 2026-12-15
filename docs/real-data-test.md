@@ -3,6 +3,9 @@
 Run in a cloud machine with `--pretend-ram-mb 8000` (Pi 4B limits), reading straight
 from MAST (`mast.stsci.edu`, no other host needed).
 
+Since 15 Dec 2026 the pipeline has also been run many times on a real Raspberry Pi 4B 8 GB
+(see "First run on a real Pi" below). The speed and memory table here is still from the cloud run.
+
 ## The archive, as it really is
 
 | | count (14 Dec 2026) | file | size |
