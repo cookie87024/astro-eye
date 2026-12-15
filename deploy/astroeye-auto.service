@@ -4,6 +4,9 @@
 #   sudo systemctl daemon-reload
 #   sudo systemctl enable --now astroeye-auto
 # Watch it:   journalctl -u astroeye-auto -f
+# Only daytime, with breaks: add  --hours 8-19 --work-min 50 --rest-min 10  to ExecStart
+#   (uses the Pi's clock: check it with `timedatectl`; set it with
+#    `sudo timedatectl set-timezone America/Sao_Paulo`)
 # Queue:      ~/astroeye-venv/bin/python -m astroeye auto ~/astro-eye/results --show
 [Unit]
 Description=Astro eye: autonomous Roman image analysis

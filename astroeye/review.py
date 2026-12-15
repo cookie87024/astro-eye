@@ -52,6 +52,7 @@ main{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:
 <label>Zoom <select id="zm"><option value="96">wide</option><option value="48" selected>normal</option><option value="24">close</option><option value="12">very close</option></select></label>
 <button id="more">Next page</button><span id="stats"></span>
 <span id="help" style="color:var(--mut)">Keys: arrows move, I interesting, B boring, U clear label</span></header>
+<div id="warn" style="display:none;background:#5a1d1d;color:#ffd7d7;padding:8px 16px;font-weight:600"></div>
 <main id="grid"></main>
 <script>
 let items=[],sel=0,offset=0;
@@ -62,7 +63,8 @@ V.forEach(k=>{const v=localStorage.getItem('ae_'+k);if(v)$('#'+k).value=v;
 function view(){return V.map(k=>k+'='+encodeURIComponent($('#'+k).value)).join('&')}
 async function load(reset){ if(reset){offset=0}
   const r=await fetch(`api/list?mode=${$('#mode').value}&offset=${offset}&n=24`);const d=await r.json();
-  items=d.items;sel=0;$('#stats').textContent=d.stats;render();}
+  items=d.items;sel=0;$('#stats').textContent=d.stats;
+  $('#warn').textContent=d.warn||'';$('#warn').style.display=d.warn?'block':'none';render();}
 function render(){const g=$('#grid');g.innerHTML='';
   items.forEach((it,i)=>{const c=document.createElement('div');
    c.className='card'+(i==sel?' sel':'')+(it.label===1?' l1':it.label===0?' l0':'');
@@ -161,7 +163,8 @@ class Review:
             npos = sum(1 for v in self.labels.values() if v == 1)
             stats = (f"{len(self.rows)} candidates · {npos} interesting · "
                      f"{len(self.labels) - npos} boring · ranking: {self.method}")
-            return dict(items=items, stats=stats)
+            from .guard import disk_message
+            return dict(items=items, stats=stats, warn=disk_message(self.outdir))
 
     def _key(self, i):
         r = self.rows[i]
