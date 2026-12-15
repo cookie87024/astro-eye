@@ -108,10 +108,17 @@ class _Limiter:
         self.g = guard.ResourceGuard(hot_c=hot_c, log=log, min_free_mb=0)
         self.peak_used = 0.0
         self.waits = 0
+        # With --pretend-ram-mb the plan counts other programs as using
+        # total - min(available, total), usually 0 on a big machine. Measure
+        # the same way, or the real machine's own use (several GB on a
+        # Windows CI runner) counts against the pretend cap. On a real Pi,
+        # without pretending, this offset is 0.
+        tot, avail = budget.system_ram_mb()
+        self.offset = (tot - avail) - (total_mb - min(avail, total_mb))
 
     def used_mb(self):
         tot, avail = budget.system_ram_mb()
-        return tot - avail
+        return tot - avail - self.offset
 
     def ok_to_start(self):
         used = self.used_mb()
