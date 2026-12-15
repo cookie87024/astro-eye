@@ -61,3 +61,18 @@ def test_review_cards_never_broken_when_image_is_gone(tmp_path):
     # wide zoom needs the image: falls back to the scan PNG or a message tile
     assert png(rows[0], 96)[:4] == b"\x89PNG"
     assert png(rows[-1], 96)[:4] == b"\x89PNG"
+
+
+def test_export_interesting_without_network(tmp_path):
+    from astroeye.export import export
+    data = _field(3)
+    img = Image(data=data, name=str(tmp_path / "gone2_coadd.asdf"))
+    db = str(tmp_path / "astroeye.sqlite")
+    run(img, str(tmp_path / "gone2_coadd"), db_path=db, workers=1, top=3, stamps=5, log=lambda *a: None)
+    with sqlite3.connect(db) as d:
+        rk, y, x = d.execute("SELECT run_key, y, x FROM objects ORDER BY score DESC LIMIT 1").fetchone()
+        d.execute("INSERT INTO labels VALUES(?,?,?,1,0)", (rk, round(y, 1), round(x, 1)))
+    finds = export(str(tmp_path), colour=False, size=64, log=lambda *a: None)
+    assert len(finds) == 1 and finds[0]["picture"]
+    assert os.path.exists(tmp_path / "finds" / finds[0]["picture"])
+    assert "## 1." in open(tmp_path / "finds" / "README.md").read()
