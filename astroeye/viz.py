@@ -47,15 +47,40 @@ def cutout_png(img_data, y, x, path, half=48, scale=None, ref=None, mode="asinh"
     canvas.save(path)
 
 
+def _font(px):
+    from PIL import ImageFont
+    try:
+        return ImageFont.load_default(size=px)
+    except TypeError:          # Pillow < 10.1: fixed small font
+        return ImageFont.load_default()
+
+
+def marked_overview(small, factor, marks, labels, path, width=None, colour=(255, 40, 40)):
+    """Whole image (downsampled, north up) with each mark circled in red and numbered.
+    marks: full-resolution (y, x). Circles and labels scale with the picture so
+    they stay visible on a phone screen."""
+    im = PILImage.fromarray(stretch(small)).convert("RGB").transpose(PILImage.FLIP_TOP_BOTTOM)
+    if width and im.width > width:
+        k = width / im.width
+        im = im.resize((width, max(1, round(im.height * k))), PILImage.LANCZOS)
+    else:
+        k = 1.0
+    H = im.height
+    r = max(10, round(max(im.size) / 70))
+    lw = max(2, r // 6)
+    font = _font(max(12, round(r * 1.1)))
+    d = ImageDraw.Draw(im)
+    for lab, (y, x) in zip(labels, marks):
+        xx, yy = x / factor * k, H - 1 - y / factor * k     # same flip as the picture
+        d.ellipse([xx - r, yy - r, xx + r, yy + r], outline=colour, width=lw)
+        tx, ty = xx + r + 3, yy - r - 2
+        d.text((tx, ty), str(lab), fill=colour, font=font, stroke_width=max(1, lw // 2), stroke_fill=(0, 0, 0))
+    im.save(path, quality=90) if str(path).lower().endswith((".jpg", ".jpeg")) else im.save(path)
+
+
 def save_overview(small, path, factor, marks=()):
     """small: the downsampled whole image. marks: full-resolution (y, x) of top candidates."""
-    im = PILImage.fromarray(stretch(small)).convert("RGB")
-    d = ImageDraw.Draw(im)
-    for rank, (y, x) in enumerate(marks):
-        yy, xx = y / factor, x / factor
-        d.ellipse([xx - 7, yy - 7, xx + 7, yy + 7], outline=(255, 60, 60), width=2)
-        d.text((xx + 8, yy - 8), str(rank), fill=(255, 220, 0))
-    im.transpose(PILImage.FLIP_TOP_BOTTOM).save(path)
+    marked_overview(small, factor, list(marks), list(range(len(marks))), path)
 
 
 def message_png(*lines, size=288):

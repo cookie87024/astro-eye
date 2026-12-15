@@ -151,10 +151,27 @@ def export(results, out=None, size=256, colour=True, log=print):
     for r in rows:
         by_image.setdefault(r["image"], []).append(r)
     colourer = _Colour(log) if colour else None
-    finds = []
+    # finds already exported (pictures on disk) are kept as they are: re-running
+    # export, e.g. daily, only does the work for new picks
+    old = {}
+    try:
+        with open(os.path.join(out, "finds.csv")) as fh:
+            for f in csv.DictReader(fh):
+                if f.get("picture") and os.path.exists(os.path.join(out, f["picture"])) \
+                        and (f.get("filters") or not colour or not CELL.search(f["image"] + ".asdf")):
+                    old[(f["image"], f["y"], f["x"])] = f
+    except OSError:
+        pass
+    finds, done = [], []
     for image, group in by_image.items():
         base = os.path.basename(str(image)).split(".")[0]
-        log(f"  {base}: {len(group)} finds")
+        keep = [old[k] for r in group
+                if (k := (base, str(round(r["y"], 1)), str(round(r["x"], 1)))) in old]
+        done += keep
+        group = [r for r in group if (base, str(round(r["y"], 1)), str(round(r["x"], 1))) not in old]
+        if not group:
+            continue
+        log(f"  {base}: {len(group)} new finds")
         img = None
         try:
             img = open_any(image)
@@ -199,6 +216,7 @@ def export(results, out=None, size=256, colour=True, log=print):
             for i, f in enumerate(mine):
                 have = [k for k in sorted(cuts) if i in cuts[k]]
                 if len(have) < 3:
+                    f["filters"] = "no colour (fewer than 3 filters here)" if cuts else ""
                     continue
                 pick = [have[0], have[len(have) // 2], have[-1]]   # blue, green, red
                 chans = [cuts[k][i] for k in pick]
@@ -209,13 +227,49 @@ def export(results, out=None, size=256, colour=True, log=print):
                 f["colour"], f["filters"] = p, "/".join(x.upper() for x in pick)
     for f in finds:
         f.pop("_y"), f.pop("_x")
-    _write(out, finds)
+    new_images = {f["image"] for f in finds}
+    finds = done + finds
+    overviews = _overviews(results, db_path, out, finds, new_images, log)
+    _write(out, finds, overviews)
     log(f"done: {out}/README.md, {out}/finds.csv and {sum(bool(f['picture']) for f in finds)} pictures"
         f" ({sum(bool(f['colour']) for f in finds)} in colour)")
     return finds
 
 
-def _write(out, finds):
+def _overviews(results, db_path, out, finds, new_images, log):
+    """One picture per image: the whole image with every find circled in red
+    and numbered as in README.md. Remade when an image gets new finds."""
+    import glob
+    import json
+    import math
+    made = {}
+    with sqlite3.connect(db_path) as d:
+        runs = d.execute("SELECT run_key, image, shape FROM runs").fetchall()
+    for base in dict.fromkeys(f["image"] for f in finds):
+        p = os.path.join("img", base + "_overview.jpg")
+        if base not in new_images and os.path.exists(os.path.join(out, p)):
+            made[base] = p
+            continue
+        for run_key, image, shape in runs[::-1]:
+            if os.path.basename(str(image)).split(".")[0] != base:
+                continue
+            shape = json.loads(shape)
+            f_ = max(1, math.ceil(max(shape) / 4000))
+            hits = glob.glob(os.path.join(glob.escape(results), "**", f"overview_{run_key}.f32"), recursive=True)
+            if not hits:
+                continue
+            small = np.memmap(hits[0], dtype=np.float32, mode="r",
+                              shape=(shape[0] // f_, shape[1] // f_))
+            nums = [(n, float(f["y"]), float(f["x"])) for n, f in enumerate(finds, 1) if f["image"] == base]
+            viz.marked_overview(np.asarray(small), f_, [(y, x) for _, y, x in nums],
+                                [n for n, _, _ in nums], os.path.join(out, p), width=2000)
+            made[base] = p
+            log(f"  overview with {len(nums)} finds marked: {p}")
+            break
+    return made
+
+
+def _write(out, finds, overviews=None):
     cols = ["image", "y", "x", "ra", "dec", "tags", "filters", "picture", "colour", "mast", "preview"]
     with open(os.path.join(out, "finds.csv"), "w", newline="") as fh:
         w = csv.DictWriter(fh, cols)
@@ -228,6 +282,9 @@ def _write(out, finds):
              "picked by eye. Data: Roman WFI, public at [MAST](https://mast.stsci.edu).",
              f"Updated {time.strftime('%Y-%m-%d')}. Positions are pixel (y, x) in the file and sky RA/Dec (degrees, ICRS).",
              "These are candidates, not confirmed discoveries.", ""]
+    for base, p in (overviews or {}).items():
+        nums = ", ".join(str(n) for n, f in enumerate(finds, 1) if f["image"] == base)
+        lines += [f"### `{base}`: finds {nums} circled in red", "", f"![{base} overview]({p})", ""]
     for n, f in enumerate(finds, 1):
         where = f"RA {f['ra']}, Dec {f['dec']}" if f["ra"] else "sky position not available"
         lines += [f"## {n}. {f['tags'] or 'untagged'}", "",
