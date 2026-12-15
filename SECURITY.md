@@ -78,10 +78,9 @@ from a phone or laptop at home.
 - On a shared network (a dorm, a café, guest Wi-Fi) or if you only look at it from the Pi
   itself, run it on the Pi only: `python -m astroeye review results --host 127.0.0.1`
   (and add `--host 127.0.0.1` to `ExecStart` in the service file).
-- Known limit: the label endpoint has no protection against cross-site requests, so a
-  malicious web page opened in a browser on the same network could change your labels. The
-  worst case is wrong labels, which you can fix on the page. Stop the review service when
-  you are not using it if this worries you.
+- Since version 0.9.1 only the review page itself can change labels: another website open
+  in a browser on your network can no longer do it behind your back (cross-site request
+  forgery). If you run an older version, update with `git pull`.
 - If you want a firewall, `ufw` works well: allow SSH and port 8765 only from your home
   network, for example `sudo ufw allow from 192.168.0.0/16 to any port 8765`.
 
