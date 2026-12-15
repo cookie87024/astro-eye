@@ -1,6 +1,6 @@
 # Astro eye: hunting odd things in Nancy Grace Roman Space Telescope images on a Raspberry Pi 4B
 
-Version 0.6: checked on real Roman data. Autonomous mode (every public Roman image, re-checked daily). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images
+Version 0.7: first run on a real Raspberry Pi fixed two bugs (bright saturated stars were all called "arcs", and the review page showed broken pictures for images streamed from MAST). Version 0.6: checked on real Roman data. Autonomous mode (every public Roman image, re-checked daily). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images
 and, since v0.6, **on real Roman data from MAST** (in a cloud machine set to Pi limits; not yet on a real Pi).
 
 ## What has been tested on real Roman data (14 Dec 2026)

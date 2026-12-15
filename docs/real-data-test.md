@@ -53,3 +53,27 @@ from MAST (`mast.stsci.edu`, no other host needed).
   picks `_coadd.asdf` and `_cal.asdf`.
 - Version fingerprint is now `filedate` + `calibration_software_version` (fields that exist
   and change on reprocessing).
+
+## First run on a real Pi (15 Dec 2026, v0.7)
+
+Cookie ran `r01028_p_v08009001001001_083m06x40y57_f146_coadd` (Orion Nebula, F146, a 400 MB
+skycell) on a Pi 4B 8 GB and opened the review page. Two bugs showed up, both reproduced in
+the cloud on the same file and fixed:
+
+- **Every thumbnail was a broken image.** The scan streamed the file from MAST, so the database
+  holds the MAST product name, not a local file. The review page could only open local files.
+  Now (1) the scan keeps the pixels around its top 50 candidates per sector in the database
+  (`stamps` table, float16 + zlib, ~16 KB each), so those cards draw instantly and offline;
+  (2) for other candidates, or the "wide" zoom, the page reads the image from MAST again
+  (about 8 s once per image, then fast); (3) if that fails it shows the scan's own PNG,
+  or a "not available" tile, never a broken image.
+- **The top of the list was all `arc_or_ring`.** Bright stars saturate and a Roman coadd stores
+  their cores as NaN. With an empty hole in the middle, a star looks exactly like a ring.
+  Before detection, holes enclosed by real pixels are now filled: with the brightest rim
+  pixel when the rim is far brighter than the sky just outside (a saturated core, tagged
+  `saturated` and ranked down like a blend), with the rim median otherwise (bad pixels,
+  masked columns). On this file `arc_or_ring` went from 53 to 4 objects and 172 bright stars are
+  now tagged `saturated`. On the L2 F146 detector image the faint trail is still the top streak.
+
+What is left at the top of the Orion file is nebula: filaments and bright ridges. That is real
+structure, not a bug; label it on the review page and the ranking learns.

@@ -13,14 +13,15 @@ from .detect import feature_matrix, FEATURES
 def tags_for(cat):
     n = len(cat["area"])
     tags = [[] for _ in range(n)]
+    sat = cat.get("saturated", np.zeros(n, bool)).astype(bool)
     rules = {
         # long and thin: a >= 20 px rms means ~70+ px long. Blended star pairs are shorter.
         "streak": (cat["elong"] >= 6) & (cat["a"] >= 20),
         # Centre falls off the object AND light spreads around most directions
         # from it (touching star pairs only cover a few directions).
-        "arc_or_ring": (~cat["centre_on"]) & (cat["area"] >= 30) & (cat["elong"] < 6)
+        "arc_or_ring": (~cat["centre_on"]) & ~sat & (cat["area"] >= 30) & (cat["elong"] < 6)
                        & (cat["cover"] >= 0.75) & (cat["cover_flux"] >= 0.6),
-        "lopsided": (cat["asym"] > 0.3) & (cat["area"] >= 60) & (cat["elong"] < 6)
+        "lopsided": ~sat & (cat["asym"] > 0.3) & (cat["area"] >= 60) & (cat["elong"] < 6)
                     & (cat["blendiness"] < 0.6) & (cat["npeaks"] <= 1),
         # two or more stars/galaxies touching: common, not curious
         # leftover blend the deblender could not split (faint neighbour on a bright star)
@@ -28,6 +29,8 @@ def tags_for(cat):
         "huge": cat["area"] >= 5000,
         "spike": (cat["sharpness"] > 0.4) & (cat["area"] <= 8),
         "negative": cat["sign"] < 0,
+        # bright star whose core is saturated (NaN in the file): common, not curious
+        "saturated": sat,
     }
     for name, m in rules.items():
         for i in np.flatnonzero(m):
@@ -77,7 +80,8 @@ def score(cat, use_iforest=True, seed=0):
             pass
     tags = tags_for(cat)
     # A star sitting next to another star is common, not curious: damp it.
-    is_blend = np.array(["blend" in t and "streak" not in t and "arc" not in t for t in tags])
+    is_blend = np.array([("blend" in t or "saturated" in t) and "streak" not in t and "arc" not in t
+                         for t in tags])
     zscore = np.where(is_blend, zscore * 0.3, zscore)
     # How much each tag lifts an object. Streaks and arcs are rare and wanted;
     # 'lopsided' is common (star next to a galaxy) so it only nudges.

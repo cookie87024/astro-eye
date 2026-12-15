@@ -121,7 +121,19 @@ def open_any(path_or_url):
         # .section reads only the requested rows/columns over the network
         return Image(data=hdu.section, meta={}, name=p, _closer=hdul,
                      _shape=(hdu.header["NAXIS2"], hdu.header["NAXIS1"]))
+    import os
+    if not os.path.exists(p) and is_mast_uri(p):
+        # `astroeye mast` and `astroeye auto` stream from MAST and record the
+        # MAST product name (e.g. r0102..._f146/r0102..._f146_coadd.asdf),
+        # not a local file: read it from MAST again.
+        return open_remote_roman(p)
     return open_image(p)
+
+
+def is_mast_uri(p):
+    """A Roman product name as MAST lists it: <dataset>/<dataset>_<suffix>.asdf"""
+    import re
+    return bool(re.fullmatch(r"(mast:[^ ]*/)?r\d{4,}[\w.-]*/r\d{4,}[\w.-]*\.asdf", str(p)))
 
 
 def read_window(img, y0, y1, x0, x1):

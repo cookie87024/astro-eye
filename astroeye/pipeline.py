@@ -122,8 +122,11 @@ class _Limiter:
         self.g.check()
 
 
+STAMP_HALF = 48   # stamps cover the review page's 'normal', 'close' and 'very close' zoom
+
+
 def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64, nsigma=5.0,
-        min_area=5, top=30, per_sector_keep=500, db_path=None, log=print, hot_c=75.0,
+        min_area=5, top=30, stamps=50, per_sector_keep=500, db_path=None, log=print, hot_c=75.0,
         max_ram=0.90, max_cpu=0.90, total_mb=None, resume=True, version=""):
     os.makedirs(os.path.join(outdir, "cutouts"), exist_ok=True)
     t_start = time.time()
@@ -183,7 +186,7 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
             pool.join()
 
 
-def _run_sectors(img, outdir, ref, top, per_sector_keep, log, overlap, shape, plan, lim, db,
+def _run_sectors(img, outdir, ref, top, stamps, per_sector_keep, log, overlap, shape, plan, lim, db,
                  run_key, done, ov_f, ov, ov_shape, sectors, signed, opts, peak_rss, t_start,
                  bpp, mode, pool, **_):
     from multiprocessing import shared_memory
@@ -273,6 +276,11 @@ def _run_sectors(img, outdir, ref, top, per_sector_keep, log, overlap, shape, pl
                 else:
                     viz.cutout_png(data, ly, lx, os.path.join(outdir, "cutouts", name))
                 cut[int(i)] = name
+            for i in (order[:stamps] if rd is None else []):
+                ly, lx = int(cat["y"][i]) - sy0, int(cat["x"][i]) - sx0
+                a0, b0 = max(0, ly - STAMP_HALF), max(0, lx - STAMP_HALF)
+                st = data[a0: ly + STAMP_HALF, b0: lx + STAMP_HALF]
+                store.save_stamp(db, run_key, cat["y"][i], cat["x"][i], a0 + sy0, b0 + sx0, st)
             store.save_objects(db, run_key, si, cat, scores, why, tags, order, cut)
             del rd
         store.mark_sector(db, run_key, core, n_obj, time.time() - ts)
