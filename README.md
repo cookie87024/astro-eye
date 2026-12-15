@@ -1,12 +1,13 @@
 # Astro eye: hunting odd things in Nancy Grace Roman Space Telescope images on a Raspberry Pi 4B
 
 Version 0.8: `astroeye export` makes full-resolution and colour pictures of your Interesting finds, ready to share. Version 0.7: first run on a real Raspberry Pi fixed two bugs (bright saturated stars were all called "arcs", and the review page showed broken pictures for images streamed from MAST). Version 0.6: checked on real Roman data. Autonomous mode (every public Roman image, re-checked daily). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images
-and, since v0.6, **on real Roman data from MAST** (in a cloud machine set to Pi limits; not yet on a real Pi).
+and, since v0.6, **on real Roman data from MAST**. Since v0.7 it has been run many times on a **real Raspberry Pi 4B** (8 GB, SD card only): scan, review page, export and autonomous mode with `--hours`.
 
 ## What has been tested on real Roman data (14 Dec 2026)
 
 Real files from MAST, run on a cloud machine held to Raspberry Pi 4B limits (8 GB RAM,
-3 workers). Not yet on a physical Pi. Full write-up: [docs/real-data-test.md](docs/real-data-test.md).
+3 workers). The numbers below come from that cloud run; the pipeline has since been run many times on a
+real Pi 4B too (see [First run on a real Pi](docs/real-data-test.md#first-run-on-a-real-pi-15-dec-2026-v07)). Full write-up: [docs/real-data-test.md](docs/real-data-test.md).
 
 | file (program 1059, Carina, RA 160 Dec -58) | what it is | objects | time | peak RAM |
 |---|---|---|---|---|
@@ -261,13 +262,15 @@ Useful knobs: `-j` workers, `--tile`, `--nsigma` (lower = fainter, more junk),
 See [docs/how-the-pros-do-it.md](docs/how-the-pros-do-it.md) for how NASA, ESA and
 Rubin search their images and what we borrow from them.
 
-## What is a guess (please check on the Pi)
+## What is still a guess
 
 - MAST search, file naming, remote reading and version tracking were checked on real
-  MAST data (Dec 2026). Real Pi speed and download time are still estimates.
+  MAST data (Dec 2026). The pipeline has been run many times on a real Pi 4B 8 GB (scan,
+  review page, export, autonomous mode), but Pi speed and download times have not been
+  timed yet, so the per-file figures above are still estimates.
 - Score thresholds were tuned on fake images; real Roman images (crowded fields,
   diffraction spikes, detector artifacts) will need retuning.
-- Pi speed numbers are estimates.
+- Pi speed numbers are estimates until someone times a run on the Pi.
 
 ## Optional: try it on Windows (no Raspberry Pi needed)
 
