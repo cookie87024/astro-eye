@@ -7,6 +7,7 @@
   python -m astroeye auto results                   autonomous: every public Roman image, forever
   python -m astroeye review results                 label candidates in a browser, re-rank
   python -m astroeye export results                 pictures + list of what you marked Interesting
+  python -m astroeye backup-setup URL                one-time: back up finds to a private GitHub repo
   python -m astroeye status                         Pi temperature / RAM check
 """
 import argparse
@@ -82,8 +83,13 @@ def main(argv=None):
     ex.add_argument("results", nargs="?", default="results")
     ex.add_argument("-o", "--out", help="output folder (default: <results>/finds)")
     ex.add_argument("--size", type=int, default=256, help="picture side in image pixels (default 256)")
+    ex.add_argument("--push", action="store_true",
+                    help="then back the finds up to your private GitHub repo (set up once with backup-setup)")
     ex.add_argument("--no-colour", action="store_true",
                     help="skip colour pictures (they read the other filters from MAST, the slow part)")
+    bs = sub.add_parser("backup-setup", help="one-time: back up results/finds to a private GitHub repo")
+    bs.add_argument("repo", help="e.g. https://github.com/you/astro-eye-finds.git (keep it private)")
+    bs.add_argument("results", nargs="?", default="results")
     pl = sub.add_parser("plan", help="show the sector/tile plan for a file without running")
     pl.add_argument("file"); _common(pl)
     a = ap.parse_args(argv)
@@ -129,6 +135,15 @@ def main(argv=None):
     if a.cmd == "export":
         from .export import export
         export(a.results, a.out, a.size, colour=not a.no_colour)
+        if a.push:
+            if a.out and os.path.abspath(a.out) != os.path.abspath(os.path.join(a.results, "finds")):
+                raise SystemExit("--push backs up <results>/finds; leave out -o")
+            from .backup import push
+            push(a.results)
+        return 0
+    if a.cmd == "backup-setup":
+        from .backup import setup
+        setup(a.results, a.repo)
         return 0
     if a.cmd == "plan":
         import numpy as np

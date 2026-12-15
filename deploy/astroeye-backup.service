@@ -1,0 +1,17 @@
+# Exports your Interesting finds and backs them up to your private GitHub repo.
+# Run by astroeye-backup.timer (every evening). Paths match a setup in /root/astro-eye
+# with a .venv inside it; adjust User/paths if yours differ.
+#   sudo cp deploy/astroeye-backup.service deploy/astroeye-backup.timer /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now astroeye-backup.timer
+# Try it now:  sudo systemctl start astroeye-backup   then   journalctl -u astroeye-backup
+[Unit]
+Description=Astro eye: export Interesting finds and back them up to GitHub
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/root/astro-eye
+ExecStart=/root/astro-eye/.venv/bin/python -u -m astroeye export /root/astro-eye/results --push
+Nice=10

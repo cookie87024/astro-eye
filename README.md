@@ -43,6 +43,23 @@ GitHub repository as it is. Below: four Orion Nebula picks, F146 on top, colour 
 
 ![export example](docs/real-data/orion-export-example.jpg)
 
+Each image with finds also gets a whole-image overview with the finds circled in red and numbered
+as in the gallery:
+
+![finds marked on the whole image](docs/real-data/orion-finds-overview.jpg)
+
+### Backing up your finds to a private GitHub repository
+
+1. Make a **private** repository on GitHub, e.g. `astro-eye-finds`.
+2. Make a fine-grained token: GitHub > Settings > Developer settings > Personal access tokens >
+   Fine-grained tokens > Generate new token. Repository access: **Only select repositories**, pick
+   `astro-eye-finds`. Permissions: **Contents: Read and write** (nothing else). Copy it.
+3. On the Pi, once: `python -m astroeye backup-setup https://github.com/<you>/astro-eye-finds.git`
+   and paste the token when asked. It is stored in `~/.config/astroeye/github-token`, readable by
+   your user only, and never written into the repository.
+4. From then on: `python -m astroeye export results --push`. Only new picks are processed again.
+   For an automatic daily backup at 19:30, install `deploy/astroeye-backup.timer` (instructions inside).
+
 ## The data (as of Dec 2026)
 
 - Roman launched on 30 Aug 2026; first images came out on 7 Dec 2026.

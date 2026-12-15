@@ -1,0 +1,10 @@
+# Every day at 19:30 (after the 8-19 working window). Missed runs (Pi off) run at next boot.
+[Unit]
+Description=Daily Astro eye finds backup
+
+[Timer]
+OnCalendar=*-*-* 19:30:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
