@@ -6,6 +6,7 @@
   python -m astroeye plan FILE                      show how it would split FILE on this machine
   python -m astroeye auto results                   autonomous: every public Roman image, forever
   python -m astroeye review results                 label candidates in a browser, re-rank
+  python -m astroeye export results                 pictures + list of what you marked Interesting
   python -m astroeye status                         Pi temperature / RAM check
 """
 import argparse
@@ -73,6 +74,12 @@ def main(argv=None):
     rv.add_argument("results", nargs="?", default="results")
     rv.add_argument("--port", type=int, default=8765)
     rv.add_argument("--host", default="0.0.0.0", help="0.0.0.0 = reachable from your home network")
+    ex = sub.add_parser("export", help="pictures, sky positions and a shareable folder of your Interesting finds")
+    ex.add_argument("results", nargs="?", default="results")
+    ex.add_argument("-o", "--out", help="output folder (default: <results>/finds)")
+    ex.add_argument("--size", type=int, default=256, help="picture side in image pixels (default 256)")
+    ex.add_argument("--no-colour", action="store_true",
+                    help="skip colour pictures (they read the other filters from MAST, the slow part)")
     pl = sub.add_parser("plan", help="show the sector/tile plan for a file without running")
     pl.add_argument("file"); _common(pl)
     a = ap.parse_args(argv)
@@ -105,6 +112,10 @@ def main(argv=None):
     if a.cmd == "review":
         from .review import serve
         serve(a.results, a.host, a.port)
+        return 0
+    if a.cmd == "export":
+        from .export import export
+        export(a.results, a.out, a.size, colour=not a.no_colour)
         return 0
     if a.cmd == "plan":
         import numpy as np

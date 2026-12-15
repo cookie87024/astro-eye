@@ -1,6 +1,6 @@
 # Astro eye: hunting odd things in Nancy Grace Roman Space Telescope images on a Raspberry Pi 4B
 
-Version 0.7: first run on a real Raspberry Pi fixed two bugs (bright saturated stars were all called "arcs", and the review page showed broken pictures for images streamed from MAST). Version 0.6: checked on real Roman data. Autonomous mode (every public Roman image, re-checked daily). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images
+Version 0.8: `astroeye export` makes full-resolution and colour pictures of your Interesting finds, ready to share. Version 0.7: first run on a real Raspberry Pi fixed two bugs (bright saturated stars were all called "arcs", and the review page showed broken pictures for images streamed from MAST). Version 0.6: checked on real Roman data. Autonomous mode (every public Roman image, re-checked daily). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images
 and, since v0.6, **on real Roman data from MAST** (in a cloud machine set to Pi limits; not yet on a real Pi).
 
 ## What has been tested on real Roman data (14 Dec 2026)
@@ -26,6 +26,22 @@ Also tested: the MAST search (all ~935,000 Roman WFI datasets), one daily check 
 candidates. Real optics, not new physics, so this is what "Boring" on the review page is for:
 
 ![diffraction spikes in a Roman skycell](docs/real-data/l3-skycell-f213-spikes-overview.jpg)
+
+## Sharing what you find
+
+After marking candidates Interesting on the review page:
+
+```bash
+python -m astroeye export results          # -> results/finds/ (add --no-colour to skip the slow colour step)
+```
+
+For each Interesting pick it makes a full-resolution picture, a **colour picture** when MAST has the
+same skycell in other filters (blue/green/red = shortest/middle/longest wavelength; the Orion skycell
+has F062, F106, F146, F158 and F213), its sky position (RA/Dec) and links to the data at MAST.
+It also writes `finds.csv` and a `README.md` gallery, so the `finds/` folder can be pushed to a
+GitHub repository as it is. Below: four Orion Nebula picks, F146 on top, colour (F062/F146/F213) below.
+
+![export example](docs/real-data/orion-export-example.jpg)
 
 ## The data (as of Dec 2026)
 
