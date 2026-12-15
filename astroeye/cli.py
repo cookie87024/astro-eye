@@ -65,6 +65,10 @@ def main(argv=None):
                     help="how often to re-list everything (finds withdrawn data); daily checks only ask for changes")
     au.add_argument("--levels", default="3,2",
                     help="which products: 3 = L3 skycell visit coadds, 2 = L2 single-detector images")
+    au.add_argument("--hours", help="only work in this daily window, Pi local time, e.g. 8-19 or 8:30-19 "
+                    "(paused outside it, resumes where it stopped)")
+    au.add_argument("--work-min", type=float, default=0, help="inside the window, work this many minutes...")
+    au.add_argument("--rest-min", type=float, default=0, help="...then rest this many minutes (e.g. 50 and 10)")
     au.add_argument("--once", action="store_true", help="do one MAST check, print the status and exit")
     au.add_argument("--show", action="store_true", help="print the queue status and exit")
     for k in ("--max-ram", "--max-cpu"):
@@ -107,7 +111,10 @@ def main(argv=None):
             auto.discover()
             print(auto.status())
             return 0
-        auto.run_forever()
+        from .auto import Schedule
+        sched = Schedule(a.hours, a.work_min, a.rest_min)
+        print(f"[auto] {sched.describe()}")
+        auto.run_forever(sched)
         return 0
     if a.cmd == "review":
         from .review import serve

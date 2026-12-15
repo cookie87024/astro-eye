@@ -144,6 +144,9 @@ python -m astroeye auto results --show     # what's queued / done / failed
   are hidden in the review page and your labels move to the matching new objects.
 - Products that disappear from MAST are marked withdrawn. Failed downloads are retried.
 - All state is in `results/astroeye.sqlite`: reboots and power cuts just resume.
+- Only during the day, with breaks: `python -m astroeye auto results --hours 8-19 --work-min 50 --rest-min 10`
+  works 08:00-19:00 by the Pi's clock, in cycles of 50 min on and 10 min off, and pauses
+  overnight. It picks up where it stopped; the image being analysed is always finished first.
 - To run it at boot as a background service, plus the review page always on:
   see [deploy/](deploy/) (`sudo systemctl enable --now astroeye-auto astroeye-review`).
 

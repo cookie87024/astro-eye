@@ -83,3 +83,24 @@ def test_autonomous_cycle(tmp_path):
     assert db.execute("SELECT by_run_key FROM superseded WHERE run_key=?", (old_key,)).fetchone()[0] == new_key
     assert db.execute("SELECT COUNT(*) FROM labels WHERE run_key=?", (new_key,)).fetchone()[0] == 1
     assert "new versions" in auto.status() or "done" in auto.status()
+
+
+def test_schedule_hours_and_breaks():
+    import time as _t
+    from astroeye.auto import Schedule
+    day = _t.mktime((2026, 12, 15, 0, 0, 0, 0, 0, -1))   # local midnight
+    at = lambda h, m=0: day + h * 3600 + m * 60
+    s = Schedule("8-19", work_min=50, rest_min=10)
+    w, why = s.wait_s(at(7))
+    assert why == "outside working hours" and abs(w - 3600) < 1
+    assert s.wait_s(at(8))[0] == 0
+    assert s.wait_s(at(8, 49))[0] == 0
+    w, why = s.wait_s(at(8, 50))
+    assert why.startswith("break") and w == 600
+    assert s.wait_s(at(9, 0))[0] == 0              # next work cycle
+    assert s.wait_s(at(9, 51))[0] == 600
+    w, _ = s.wait_s(at(19))
+    assert abs(w - 13 * 3600) < 1                   # until 8:00 tomorrow
+    assert Schedule().wait_s(at(3))[0] == 0         # no schedule: always on
+    night = Schedule("22-6")
+    assert night.wait_s(at(23))[0] == 0 and night.wait_s(at(5))[0] == 0 and night.wait_s(at(12))[0] > 0

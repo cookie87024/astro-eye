@@ -291,10 +291,17 @@ class Auto:
             return True
         return False
 
-    def run_forever(self):
+    def run_forever(self, schedule=None):
         self.db.execute("UPDATE archive SET status='queued' WHERE status='running'")  # crashed mid-way
         self.db.commit()
         while True:
+            if schedule is not None:
+                wait, why = schedule.wait_s(self.clock())
+                if wait > 0:
+                    self.log(f"[auto] {why}; resuming at "
+                             f"{time.strftime('%H:%M', time.localtime(self.clock() + wait))}")
+                    self.sleep(wait)
+                    continue
             if not self.step():
                 wait = float(self._get("last_check", 0)) + self.check_s - self.clock()
                 self.log(f"[auto] all caught up; next MAST check in {wait / 3600:.1f} h")
@@ -312,6 +319,62 @@ class Auto:
         for r in self.db.execute("SELECT uri, error FROM archive WHERE status='failed' LIMIT 3"):
             lines.append(f"  failed: {r['uri']}: {(r['error'] or '').strip().splitlines()[-1:]}")
         return "\n".join(lines)
+
+
+class Schedule:
+    """When autonomous mode may work: a daily window of hours (Pi local time)
+    and, inside it, optional work/rest cycles (e.g. 50 min on, 10 min off) to
+    let the Pi cool down and leave the network free. The image being analysed
+    is always finished first, so a stop can come a minute or so late."""
+
+    def __init__(self, hours=None, work_min=0, rest_min=0):
+        self.start = self.end = None
+        if hours:
+            a, b = str(hours).split("-")
+            self.start, self.end = self._hm(a), self._hm(b)
+        self.work_s, self.rest_s = work_min * 60, rest_min * 60
+        self.work_since = None
+
+    @staticmethod
+    def _hm(t):
+        """'8' or '8:30' -> minutes after midnight"""
+        h, _, m = t.strip().partition(":")
+        return int(h) * 60 + int(m or 0)
+
+    def _outside(self, now):
+        """Seconds until the window opens (0 inside it)."""
+        if self.start is None:
+            return 0
+        lt = time.localtime(now)
+        mins = lt.tm_hour * 60 + lt.tm_min + lt.tm_sec / 60
+        inside = (self.start <= mins < self.end) if self.start < self.end \
+            else (mins >= self.start or mins < self.end)          # e.g. 22-6 over midnight
+        if inside:
+            return 0
+        return ((self.start - mins) % 1440) * 60
+
+    def wait_s(self, now):
+        """(seconds to wait, reason); (0, '') means work now."""
+        out = self._outside(now)
+        if out > 0:
+            self.work_since = None
+            return out, "outside working hours"
+        if self.work_s and self.rest_s:
+            if self.work_since is None:
+                self.work_since = now
+            elif now - self.work_since >= self.work_s:
+                self.work_since = now + self.rest_s
+                return self.rest_s, f"break ({self.rest_s / 60:.0f} min)"
+        return 0, ""
+
+    def describe(self):
+        parts = []
+        if self.start is not None:
+            parts.append(f"works {self.start // 60:02d}:{self.start % 60:02d}-{self.end // 60:02d}:{self.end % 60:02d} "
+                         f"(this computer's clock, now {time.strftime('%H:%M %Z')})")
+        if self.work_s and self.rest_s:
+            parts.append(f"in cycles of {self.work_s / 60:.0f} min work, {self.rest_s / 60:.0f} min break")
+        return "; ".join(parts) or "works around the clock"
 
 
 def parse_programs(spec):
