@@ -8,6 +8,7 @@
   python -m astroeye review results                 label candidates in a browser, re-rank
   python -m astroeye export results                 pictures + list of what you marked Interesting
   python -m astroeye backup-setup URL                one-time: back up finds to a private GitHub repo
+  python -m astroeye stats results                  speed/CPU/RAM/temperature report (pi-stats.md)
   python -m astroeye status                         Pi temperature / RAM check
 """
 import argparse
@@ -90,6 +91,11 @@ def main(argv=None):
     bs = sub.add_parser("backup-setup", help="one-time: back up results/finds to a private GitHub repo")
     bs.add_argument("repo", help="e.g. https://github.com/you/astro-eye-finds.git (keep it private)")
     bs.add_argument("results", nargs="?", default="results")
+    stp = sub.add_parser("stats", help="speed, CPU, RAM and temperature of past scans, as a shareable report")
+    stp.add_argument("results", nargs="?", default="results")
+    stp.add_argument("-o", "--out", help="where to write the report (default: <results>/pi-stats.md); "
+                     "e.g. docs/pi-stats.md inside your astro-eye clone, to commit it")
+    stp.add_argument("--last", type=int, default=15, help="how many recent images to list one by one")
     pl = sub.add_parser("plan", help="show the sector/tile plan for a file without running")
     pl.add_argument("file"); _common(pl)
     a = ap.parse_args(argv)
@@ -140,6 +146,17 @@ def main(argv=None):
                 raise SystemExit("--push backs up <results>/finds; leave out -o")
             from .backup import push
             push(a.results)
+        return 0
+    if a.cmd == "stats":
+        from .stats import write
+        md, js, summary = write(a.results, a.out, a.last)
+        for mach, kinds in summary.items():
+            print(mach)
+            for kind, st in kinds.items():
+                med = st["seconds_median"]
+                print(f"  {kind}: {st['files']} files, median "
+                      f"{'n/a' if med is None else f'{med:.0f} s'} per file")
+        print(f"wrote {md}\n      {js}")
         return 0
     if a.cmd == "backup-setup":
         from .backup import setup
