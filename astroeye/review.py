@@ -75,7 +75,7 @@ function render(){const g=$('#grid');g.innerHTML='';
    c.querySelector('.yes').onclick=()=>label(i,1);c.querySelector('.no').onclick=()=>label(i,0);
    c.onclick=e=>{if(e.target.tagName!='BUTTON'){sel=i;render()}};g.appendChild(c);});}
 async function label(i,l){const it=items[i];it.label=(it.label===l)?null:l;
-  await fetch('api/label',{method:'POST',body:JSON.stringify({run_key:it.run_key,y:it.y,x:it.x,label:it.label})});
+  await fetch('api/label',{method:'POST',headers:{'Content-Type':'application/json','X-Astroeye':'1'},body:JSON.stringify({run_key:it.run_key,y:it.y,x:it.x,label:it.label})});
   sel=Math.min(i+1,items.length-1);render();}
 $('#mode').onchange=()=>load(true);$('#more').onclick=()=>{offset+=24;load(false)};
 document.onkeydown=e=>{if(e.key=='ArrowRight')sel=Math.min(sel+1,items.length-1);
@@ -258,6 +258,28 @@ class Review:
         return None
 
 
+def label_request_allowed(headers):
+    """Only the review page itself may change labels, not some other website open in a browser
+    on the same network (cross-site request forgery).
+
+    - The page sends a custom X-Astroeye header with a JSON body. A browser will not let another
+      site add a custom header or a JSON content type without first asking this server (a CORS
+      preflight), and this server never says yes, so such requests are never sent.
+    - If the browser says where the request came from (Origin), it must be this same server.
+      This also stops a page that tricks DNS into pointing its own name at the Pi.
+    Command-line tools (curl, scripts) send no Origin and only need the header.
+    """
+    if headers.get("X-Astroeye") != "1":
+        return False
+    if (headers.get("Content-Type") or "").split(";")[0].strip().lower() != "application/json":
+        return False
+    origin = headers.get("Origin")
+    if origin is not None:
+        if origin == "null" or urlparse(origin).netloc.lower() != (headers.get("Host") or "").lower():
+            return False
+    return True
+
+
 def serve(results_dir, host="0.0.0.0", port=8765, db_name="astroeye.sqlite"):
     db_path = os.path.join(results_dir, db_name)
     if not os.path.exists(db_path):
@@ -304,6 +326,8 @@ def serve(results_dir, host="0.0.0.0", port=8765, db_name="astroeye.sqlite"):
         def do_POST(self):
             if urlparse(self.path).path != "/api/label":
                 return self._send(404, b"not found", "text/plain")
+            if not label_request_allowed(self.headers):
+                return self._send(403, b"labels can only be changed from the review page", "text/plain")
             n = int(self.headers.get("Content-Length", 0))
             d = json.loads(self.rfile.read(n) or b"{}")
             rv.set_label(d["run_key"], float(d["y"]), float(d["x"]), d.get("label"))
