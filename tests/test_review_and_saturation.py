@@ -76,3 +76,15 @@ def test_export_interesting_without_network(tmp_path):
     assert len(finds) == 1 and finds[0]["picture"]
     assert os.path.exists(tmp_path / "finds" / finds[0]["picture"])
     assert "## 1." in open(tmp_path / "finds" / "README.md").read()
+
+
+def test_label_endpoint_only_accepts_the_review_page():
+    from astroeye.review import label_request_allowed as ok
+    page = {"X-Astroeye": "1", "Content-Type": "application/json", "Host": "pi.local:8765",
+            "Origin": "http://pi.local:8765"}
+    assert ok(page)
+    assert ok({"X-Astroeye": "1", "Content-Type": "application/json; charset=utf-8"})  # curl, no Origin
+    assert not ok({k: v for k, v in page.items() if k != "X-Astroeye"})               # plain form/fetch
+    assert not ok({**page, "Content-Type": "text/plain"})
+    assert not ok({**page, "Origin": "https://evil.example"})                           # other website
+    assert not ok({**page, "Origin": "null"})                                           # sandboxed frame
