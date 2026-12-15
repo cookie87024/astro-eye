@@ -37,6 +37,8 @@ def connect(path):
     for c in EXTRA:   # upgrade databases made by v0.3
         if c not in have:
             db.execute(f"ALTER TABLE objects ADD COLUMN {c} REAL")
+    if "stats" not in {r[1] for r in db.execute("PRAGMA table_info(runs)")}:
+        db.execute("ALTER TABLE runs ADD COLUMN stats TEXT")   # v0.9.2: speed/CPU/machine, JSON
     db.row_factory = sqlite3.Row
     return db
 
@@ -102,10 +104,12 @@ def top_objects(db, run_key, n):
 
 
 def save_run(db, run_key, image, ref_image, meta, shape, plan, seconds, peak_rss,
-             system_peak, max_temp):
-    db.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+             system_peak, max_temp, stats=None):
+    db.execute("INSERT INTO runs(run_key, finished, image, ref_image, meta, shape, plan, seconds, "
+               "peak_rss_mb, system_peak_mb, max_temp_c, stats) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
                (run_key, time.time(), image, ref_image, json.dumps(meta), json.dumps(list(shape)),
-                json.dumps(plan), seconds, peak_rss, system_peak, max_temp))
+                json.dumps(plan), seconds, peak_rss, system_peak, max_temp,
+                json.dumps(stats) if stats else None))
     db.commit()
 
 

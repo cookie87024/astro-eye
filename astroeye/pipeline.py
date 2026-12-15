@@ -23,7 +23,7 @@ from collections import deque
 import numpy as np
 
 from . import budget, detect, guard, score, store, viz
-from .io import read_window
+from .io import is_mast_uri, read_window
 
 _G = {}  # current sector, shared with forked workers (copy-on-write)
 _SHM = {}  # spawn mode: shared-memory segment this worker is attached to
@@ -108,10 +108,17 @@ class _Limiter:
         self.g = guard.ResourceGuard(hot_c=hot_c, log=log, min_free_mb=0)
         self.peak_used = 0.0
         self.waits = 0
+        # With --pretend-ram-mb the plan counts other programs as using
+        # total - min(available, total), usually 0 on a big machine. Measure
+        # the same way, or the real machine's own use (several GB on a
+        # Windows CI runner) counts against the pretend cap. On a real Pi,
+        # without pretending, this offset is 0.
+        tot, avail = budget.system_ram_mb()
+        self.offset = (tot - avail) - (total_mb - min(avail, total_mb))
 
     def used_mb(self):
         tot, avail = budget.system_ram_mb()
-        return tot - avail
+        return tot - avail - self.offset
 
     def ok_to_start(self):
         used = self.used_mb()
@@ -130,6 +137,7 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
         max_ram=0.90, max_cpu=0.90, total_mb=None, resume=True, version=""):
     os.makedirs(os.path.join(outdir, "cutouts"), exist_ok=True)
     t_start = time.time()
+    cpu0 = guard.cpu_snapshot()
     shape = img.shape
     if ref is not None and ref.shape != shape:
         raise ValueError(f"difference mode needs the same pixel grid: {shape} vs {ref.shape}")
@@ -137,7 +145,9 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
     # --- 1. measure what a tile really costs here, then plan ---
     cy, cx = shape[0] // 2, shape[1] // 2
     h = min(512, shape[0] // 2, shape[1] // 2)
-    sample = read_window(img, cy - h, cy + h, cx - h, cx + h)
+    t_read = time.time()
+    sample = read_window(img, cy - h, cy + h, cx - h, cx + h)   # first read: fetch + decompress
+    acct = dict(read_s=time.time() - t_read, tiles=0, sectors_run=0)
     bpp = budget.calibrate_bytes_per_px(np.nan_to_num(sample), nsigma)
     del sample
     sector_bpp = 8.0 * (2 if ref is not None else 1) + 4.0
@@ -188,7 +198,7 @@ def run(img, outdir, ref=None, workers=None, tile=None, sector=None, overlap=64,
 
 def _run_sectors(img, outdir, ref, top, stamps, per_sector_keep, log, overlap, shape, plan, lim, db,
                  run_key, done, ov_f, ov, ov_shape, sectors, signed, opts, peak_rss, t_start,
-                 bpp, mode, pool, **_):
+                 bpp, mode, pool, acct, cpu0, total_mb, **_):
     from multiprocessing import shared_memory
     for si, core in enumerate(sectors, 1):
         if core in done:
@@ -197,9 +207,11 @@ def _run_sectors(img, outdir, ref, top, stamps, per_sector_keep, log, overlap, s
         # --- 2. read the sector (+margin) at full resolution ---
         sy0, sy1 = max(0, core[0] - overlap), min(shape[0], core[1] + overlap)
         sx0, sx1 = max(0, core[2] - overlap), min(shape[1], core[3] + overlap)
+        tr = time.time()
         data = read_window(img, sy0, sy1, sx0, sx1)
         if ref is not None:
             data -= read_window(ref, sy0, sy1, sx0, sx1)
+        acct["read_s"] += time.time() - tr
         _G.update(sector=data, sy0=sy0, sx0=sx0)
         shm = None
         sopts = opts
@@ -212,6 +224,8 @@ def _run_sectors(img, outdir, ref, top, stamps, per_sector_keep, log, overlap, s
 
         # --- 3. parallel tiles, bounded in-flight, gated by RAM/temperature ---
         jobs = [(*t, sopts) for t in _tiles_in(core, plan.tile, overlap, shape)]
+        acct["tiles"] += len(jobs)
+        acct["sectors_run"] += 1
         cats = []
         if plan.workers <= 1 or len(jobs) == 1:
             for j in jobs:
@@ -301,10 +315,18 @@ def _run_sectors(img, outdir, ref, top, stamps, per_sector_keep, log, overlap, s
     # --- 6. rank everything together ---
     seconds = time.time() - t_start
     rows = store.top_objects(db, run_key, top)
+    busy = guard.cpu_busy_pct(cpu0, guard.cpu_snapshot())
+    stats = dict(machine=guard.machine_info(), pretend_ram_mb=total_mb,
+                 source="mast" if is_mast_uri(img.name) else "local",
+                 pixels=int(shape[0]) * int(shape[1]), sectors=len(sectors),
+                 sectors_run=acct["sectors_run"], resumed=bool(done), tiles=acct["tiles"],
+                 read_s=round(acct["read_s"], 2), cpu_busy_pct=None if busy is None else round(busy, 1),
+                 ram_waits=lim.waits, temp_pause_s=round(lim.g.paused_s, 1),
+                 ram_total_mb=round(lim.total), throttled=guard.throttled())
     store.save_run(db, run_key, img.name, ref.name if ref is not None else None, img.meta, shape,
                    dict(workers=plan.workers, tile=plan.tile, sector=plan.sector,
                         bytes_per_px=round(bpp)), seconds, peak_rss, lim.peak_used,
-                   lim.g.max_temp)
+                   lim.g.max_temp, stats)
     db.close()
     viz.save_overview(np.asarray(ov), os.path.join(outdir, "overview.png"), ov_f,
                       marks=[(r["y"], r["x"]) for r in rows])
@@ -313,7 +335,8 @@ def _run_sectors(img, outdir, ref, top, stamps, per_sector_keep, log, overlap, s
              f"time: {seconds:.1f}s   biggest process RSS: {peak_rss:.0f} MB (counts shared pages)   "
              f"system RAM peak: {lim.peak_used:.0f}/{lim.total:.0f} MB "
              f"({100*lim.peak_used/lim.total:.0f}%)"
-             + (f"   max CPU temp: {lim.g.max_temp:.0f} C" if lim.g.max_temp else ""), "",
+             + (f"   max CPU temp: {lim.g.max_temp:.0f} C" if lim.g.max_temp else "")
+             + (f"   CPU busy: {busy:.0f}%" if busy is not None else ""), "",
              "rank  score    y        x       area   elong  asym   snr   tags / most unusual feature"]
     for k, r in enumerate(rows):
         lines.append(f"{k:4d} {r['score']:6.1f} {r['y']:8.1f} {r['x']:8.1f} {r['area']:6.0f} "

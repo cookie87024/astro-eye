@@ -134,3 +134,75 @@ def be_nice():
         os.nice(10)
     except (OSError, AttributeError):
         pass
+
+
+def cpu_snapshot():
+    """(busy, total) CPU seconds summed over all cores, for a busy % between two
+    snapshots. Counts every program on the machine, not just ours."""
+    try:
+        import psutil
+        t = psutil.cpu_times()
+        idle = t.idle + getattr(t, "iowait", 0.0)
+        total = sum(t)
+        return total - idle, total
+    except Exception:
+        pass
+    try:
+        with open("/proc/stat") as f:
+            v = [float(x) for x in f.readline().split()[1:]]
+        idle = v[3] + (v[4] if len(v) > 4 else 0)
+        return sum(v) - idle, sum(v)
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def cpu_busy_pct(a, b):
+    """Whole-machine CPU busy % between two cpu_snapshot()s (100 = every core busy)."""
+    if not a or not b or b[1] <= a[1]:
+        return None
+    return 100.0 * (b[0] - a[0]) / (b[1] - a[1])
+
+
+def throttled():
+    """Raspberry Pi firmware throttle flags as an int (0 = never throttled or
+    under-volted since boot), or None when not a Pi / not readable.
+    Bits: 0 under-voltage now, 2 throttled now, 16 under-voltage has occurred,
+    17 frequency capped has occurred, 18 throttling has occurred, 19 soft temp limit has occurred."""
+    for p in ("/sys/devices/platform/soc/soc:firmware/get_throttled",
+              "/sys/devices/platform/soc/soc:firmware/raspberrypi-hwmon/get_throttled"):
+        try:
+            with open(p) as f:
+                return int(f.read().strip(), 16)
+        except (OSError, ValueError):
+            pass
+    try:
+        import subprocess
+        out = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=3).stdout
+        return int(out.strip().split("=")[1], 16)
+    except Exception:
+        return None
+
+
+def machine_info():
+    """What this computer is, without anything that identifies the person
+    (no hostname, user name, IP or paths): model, cores, RAM, OS, Python."""
+    import platform
+    model = None
+    for p in ("/proc/device-tree/model", "/sys/firmware/devicetree/base/model"):
+        try:
+            with open(p, "rb") as f:
+                model = f.read().rstrip(b"\x00").decode(errors="replace").strip()
+                break
+        except OSError:
+            pass
+    if not model:
+        model = platform.processor() or platform.machine() or "unknown"
+    try:
+        from .budget import system_ram_mb
+        ram = round(system_ram_mb()[0])
+    except Exception:
+        ram = None
+    from . import __version__
+    return dict(model=model, arch=platform.machine(), cores=os.cpu_count(), ram_mb=ram,
+                os=f"{platform.system()} {platform.release()}", python=platform.python_version(),
+                astroeye=__version__)

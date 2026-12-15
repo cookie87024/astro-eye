@@ -1,6 +1,6 @@
 # Astro eye: hunting odd things in Nancy Grace Roman Space Telescope images on a Raspberry Pi 4B
 
-Version 0.8: `astroeye export` makes full-resolution and colour pictures of your Interesting finds, ready to share. Version 0.7: first run on a real Raspberry Pi fixed two bugs (bright saturated stars were all called "arcs", and the review page showed broken pictures for images streamed from MAST). Version 0.6: checked on real Roman data. Autonomous mode (every public Roman image, re-checked daily). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images
+Version 0.9.2: `astroeye stats` writes a speed / CPU / RAM / temperature report of your real scans (`pi-stats.md`), ready to commit. Version 0.8: `astroeye export` makes full-resolution and colour pictures of your Interesting finds, ready to share. Version 0.7: first run on a real Raspberry Pi fixed two bugs (bright saturated stars were all called "arcs", and the review page showed broken pictures for images streamed from MAST). Version 0.6: checked on real Roman data. Autonomous mode (every public Roman image, re-checked daily). Review page that learns what you find interesting. Proper deblending (Source Extractor method). Full-resolution, sector-by-sector processing sized to your Pi. Tested on synthetic Roman-style images
 and, since v0.6, **on real Roman data from MAST**. Since v0.7 it has been run many times on a **real Raspberry Pi 4B** (8 GB, SD card only): scan, review page, export and autonomous mode with `--hours`.
 
 ## What has been tested on real Roman data (14 Dec 2026)
@@ -227,6 +227,7 @@ python -m astroeye review results                           # label + re-rank in
 python -m astroeye mast --target "Orion Nebula" --max-files 2 -o results
 python -m astroeye scan some_cal.asdf other.fits -o results
 python -m astroeye diff skycell_new.asdf skycell_old.asdf -o results
+python -m astroeye stats results                            # speed report of past scans
 ```
 
 Each image gets `results/<name>/summary.txt` (top candidates), `overview.png`
@@ -235,6 +236,36 @@ new | old | difference side by side). Everything is also in `results/astroeye.sq
 
 Useful knobs: `-j` workers, `--tile`, `--nsigma` (lower = fainter, more junk),
 `--top`, `--hot` (temperature limit).
+
+## Measuring speed on your Pi: `astroeye stats`
+
+Every finished image already records its time, RAM peak and highest CPU temperature in
+`results/astroeye.sqlite`. Since v0.9.2 it also records whole-machine CPU use, how long
+reading the file took (download + decompress) versus analysing it, time paused to cool
+down, Pi throttling / under-voltage flags, and what the machine is (model, cores, RAM,
+OS; never the hostname, user name, IP or paths).
+
+```bash
+python -m astroeye stats results              # writes results/pi-stats.md and pi-stats.json
+```
+
+The report groups by machine and by file type (L2 detector image, L3 skycell coadd) and
+gives median and 90% times per file, seconds per megapixel, read vs analysis time, CPU,
+RAM, temperature and the last 15 images. Runs that resumed after a stop are listed but
+left out of the speed numbers. Scans made before v0.9.2 still count, with "machine not
+recorded" and n/a for the new fields.
+
+To put your real numbers in this repo, run it from your clone of astro-eye and commit it:
+
+```bash
+cd /root/astro-eye
+python -m astroeye stats results -o docs/pi-stats.md
+git add docs/pi-stats.md docs/pi-stats.json && git commit -m "Pi speed report" && git push
+```
+
+`git push` here needs a GitHub login that can write to astro-eye (the backup token from
+`backup-setup` only reaches your private finds repo). Without one, open `pi-stats.md`
+and paste it into a GitHub issue or a chat, and it can be committed from there.
 
 ## Hardware advice
 
@@ -267,7 +298,8 @@ Rubin search their images and what we borrow from them.
 - MAST search, file naming, remote reading and version tracking were checked on real
   MAST data (Dec 2026). The pipeline has been run many times on a real Pi 4B 8 GB (scan,
   review page, export, autonomous mode), but Pi speed and download times have not been
-  timed yet, so the per-file figures above are still estimates.
+  published yet, so the per-file figures above are still estimates. `astroeye stats`
+  (v0.9.2) turns your own scans into a report that replaces them.
 - Score thresholds were tuned on fake images; real Roman images (crowded fields,
   diffraction spikes, detector artifacts) will need retuning.
 - Pi speed numbers are estimates until someone times a run on the Pi.
