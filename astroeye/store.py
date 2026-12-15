@@ -21,11 +21,13 @@ CREATE TABLE IF NOT EXISTS objects(run_key TEXT, sector INT, y REAL, x REAL, are
 CREATE TABLE IF NOT EXISTS superseded(run_key TEXT PRIMARY KEY, by_run_key TEXT, t REAL);
 CREATE TABLE IF NOT EXISTS labels(run_key TEXT, y REAL, x REAL, label INT, t REAL,
   PRIMARY KEY(run_key, y, x));
+CREATE TABLE IF NOT EXISTS stamps(run_key TEXT, y REAL, x REAL, y0 INT, x0 INT, ny INT, nx INT,
+  zero REAL, scale REAL, data BLOB, PRIMARY KEY(run_key, y, x));
 CREATE INDEX IF NOT EXISTS obj_score ON objects(run_key, score DESC);
 """
 
 
-EXTRA = ["a", "b", "offset", "sharpness", "cover", "cover_flux", "gini", "blendiness", "centre_on"]
+EXTRA = ["a", "b", "offset", "sharpness", "cover", "cover_flux", "gini", "blendiness", "centre_on", "saturated"]
 
 
 def connect(path):
@@ -62,6 +64,36 @@ def save_objects(db, run_key, sector, cat, scores, why, tags, order, cutouts):
             + ",".join(EXTRA))
     db.executemany(f"INSERT INTO objects({cols}) VALUES({','.join('?' * (16 + len(EXTRA)))})", rows)
     # committed together with mark_sector
+
+
+def save_stamp(db, run_key, y, x, y0, x0, arr):
+    """Keep the pixels around a top candidate (float16, zlib) so the review
+    page can draw it later even when the image itself is gone (streamed from
+    MAST, or downloaded to the RAM disk and deleted)."""
+    import zlib
+    import numpy as np
+    a = np.asarray(arr, dtype=np.float32)
+    fin = np.isfinite(a)
+    zero = float(np.median(a[fin])) if fin.any() else 0.0
+    scale = float(np.abs(a[fin] - zero).max()) if fin.any() else 1.0
+    scale = scale if scale > 0 else 1.0
+    # rescaled to -1..1 first: float16 then keeps ~3 digits whatever the units
+    h = np.ascontiguousarray((a - zero) / scale, dtype=np.float16)
+    db.execute("INSERT OR REPLACE INTO stamps VALUES(?,?,?,?,?,?,?,?,?,?)",
+               (run_key, round(float(y), 1), round(float(x), 1), int(y0), int(x0),
+                h.shape[0], h.shape[1], zero, scale, zlib.compress(h.tobytes(), 6)))
+
+
+def load_stamp(db, run_key, y, x):
+    """(array, y0, x0) or None."""
+    import zlib
+    import numpy as np
+    r = db.execute("SELECT y0, x0, ny, nx, zero, scale, data FROM stamps WHERE run_key=? AND y=? AND x=?",
+                   (run_key, round(float(y), 1), round(float(x), 1))).fetchone()
+    if r is None:
+        return None
+    a = np.frombuffer(zlib.decompress(r[6]), dtype=np.float16).reshape(r[2], r[3])
+    return a.astype(np.float32) * r[5] + r[4], r[0], r[1]
 
 
 def top_objects(db, run_key, n):

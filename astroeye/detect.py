@@ -54,6 +54,63 @@ def robust_sigma(a):
     return 1.4826 * np.median(np.abs(a - med))
 
 
+def fill_holes(tile, max_area=20000, small=9):
+    """Fill NaN holes that are enclosed by real pixels.
+
+    Bright stars saturate: Roman coadds store their cores as NaN, L2 images
+    flag them in dq (which we also turn into NaN). Left as holes, a saturated
+    star looks like a bright ring around an empty centre, which is exactly
+    what the arc/ring test looks for, so every bright star became an 'arc'.
+    Holes with a bright rim (saturated cores) are filled with the brightest
+    pixel on their rim, so they look like the flat-topped stars they are;
+    other holes (bad pixels, masked columns) get their rim's median. NaN areas that touch the
+    tile edge (outside the image footprint) stay NaN.
+    Returns (filled tile, mask of filled saturated-core pixels).
+    """
+    bad = ~np.isfinite(tile)
+    sat = np.zeros(tile.shape, bool)
+    if not bad.any():
+        return tile, sat
+    lab, n = ndi.label(bad)
+    if n == 0:
+        return tile, sat
+    edge = np.unique(np.concatenate([lab[0], lab[-1], lab[:, 0], lab[:, -1]]))
+    sizes = ndi.sum_labels(bad, lab, np.arange(1, n + 1))
+    out = tile.copy()
+    ny, nx = tile.shape
+    med = np.median(tile[~bad][::7])
+    # pixel-to-pixel noise (differences of neighbours): not inflated by nebulae
+    dif = np.diff(tile[:, ::1], axis=1)
+    sig = robust_sigma(dif[np.isfinite(dif)]) / np.sqrt(2)
+    for k, sl in enumerate(ndi.find_objects(lab), start=1):
+        if sl is None or k in edge or sizes[k - 1] > max_area:
+            continue
+        y0, y1 = max(sl[0].start - 2, 0), min(sl[0].stop + 2, ny)
+        x0, x1 = max(sl[1].start - 2, 0), min(sl[1].stop + 2, nx)
+        hole = lab[y0:y1, x0:x1] == k
+        rim = ndi.binary_dilation(hole, iterations=2) & ~hole & np.isfinite(tile[y0:y1, x0:x1])
+        if not rim.any():
+            continue
+        vals = tile[y0:y1, x0:x1][rim]
+        rim_level = np.median(vals)
+        if sizes[k - 1] > small:
+            # compare the rim with the sky a few pixels further out
+            Y0, Y1, X0, X1 = max(y0 - 8, 0), min(y1 + 8, ny), max(x0 - 8, 0), min(x1 + 8, nx)
+            h2 = lab[Y0:Y1, X0:X1] == k
+            far = ndi.binary_dilation(h2, iterations=8) & ~ndi.binary_dilation(h2, iterations=4)
+            far &= np.isfinite(tile[Y0:Y1, X0:X1])
+            outer = np.median(tile[Y0:Y1, X0:X1][far]) if far.any() else med
+        if sizes[k - 1] > small and rim_level > outer + 5 * sig:
+            # bright all around: a saturated star core
+            out[y0:y1, x0:x1][hole] = vals.max()
+            sat[y0:y1, x0:x1] |= hole
+        else:
+            # bad pixels, masked columns, cosmic-ray hits on plain sky: make them
+            # look like their surroundings, so they do not become objects
+            out[y0:y1, x0:x1][hole] = rim_level
+    return out, sat
+
+
 def segment(det, thresh, min_area, deblend=True):
     """Label connected pixels above thresh; with deblend, split touching objects.
 
@@ -84,6 +141,7 @@ def find_objects(tile, y0, x0, core, nsigma=5.0, min_area=5, smooth=1.0, signed=
     images) both bright and dark residuals are detected.
     Returns a dict of 1-D numpy arrays, one entry per object.
     """
+    tile, sat = fill_holes(tile)
     good = np.isfinite(tile)
     if good.sum() < 100:
         return None
@@ -135,6 +193,8 @@ def find_objects(tile, y0, x0, core, nsigma=5.0, min_area=5, smooth=1.0, signed=
         centre_on = labels[iy, ix] == idx
         gy, gx = cy + y0, cx + x0
         cy0, cy1, cx0, cx1 = core
+        # touches a filled saturated core: a bright star, not a shape to look at
+        saturated = ndi.sum_labels(sat, labels, idx) > 0 if sat.any() else np.zeros(idx.size, bool)
         own = (gy >= cy0) & (gy < cy1) & (gx >= cx0) & (gx < cx1)
         if not own.any():
             continue
@@ -142,7 +202,7 @@ def find_objects(tile, y0, x0, core, nsigma=5.0, min_area=5, smooth=1.0, signed=
                                                  smooth_img=s * det)
         r = dict(y=gy, x=gx, area=area, flux=flux, peak=peak, peak_snr=peak / sig,
                  a=a, b=b, theta=theta, elong=a / b, sharpness=peak / flux,
-                 offset=offset, asym=asym, blendiness=blendiness, npeaks=npeaks, ncores=ncores, cover=cover, gini=gini, cover_flux=cover_flux, centre_on=centre_on, sign=np.full(idx.size, s))
+                 offset=offset, asym=asym, blendiness=blendiness, npeaks=npeaks, ncores=ncores, cover=cover, gini=gini, cover_flux=cover_flux, centre_on=centre_on, saturated=saturated, sign=np.full(idx.size, s))
         out.append({k: np.asarray(v)[own] for k, v in r.items()})
     if not out:
         return None

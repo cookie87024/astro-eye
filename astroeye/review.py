@@ -89,6 +89,8 @@ class Review:
         self.db_path, self.outdir = db_path, outdir
         self.lock = threading.Lock()
         self.images = {}
+        self.img_lock = threading.Lock()
+        self.failed, self.open_errors = {}, {}
         self.cache_dir = os.path.join(outdir, "review_cutouts")
         os.makedirs(self.cache_dir, exist_ok=True)
         self.dirty, self.last_train = True, 0.0
@@ -166,31 +168,91 @@ class Review:
         return (r["run_key"], round(r["y"], 1), round(r["x"], 1))
 
     def cutout(self, run_key, y, x, mode="asinh", lo=5.0, hi=99.7, half=48):
+        """PNG bytes for one card. Tries, in order: the cache; the pixels kept
+        at scan time (stamps); the image itself (local file, or MAST again if
+        it was streamed); the PNG made at scan time; a 'not available' tile.
+        Never returns nothing, so the page never shows a broken image."""
         mode = mode if mode in viz.STRETCHES else "asinh"
         lo, hi, half = min(max(lo, 0), 99), min(max(hi, lo + 0.1), 100), int(min(max(half, 6), 256))
         name = f"{run_key}_{int(y)}_{int(x)}_{mode}_{lo:g}_{hi:g}_{half}.png"
         path = os.path.join(self.cache_dir, name)
-        if not os.path.exists(path):
-            run = self.runs.get(run_key)
-            if not run:
-                return None
-            from .io import open_any
-            try:
-                with self.lock:
-                    if run["image"] not in self.images:
-                        if len(self.images) >= 2:   # keep at most 2 images open
-                            self.images.pop(next(iter(self.images))).close()
-                        self.images[run["image"]] = open_any(run["image"])
-                        if run.get("ref_image"):
-                            self.images[run["image"] + "|ref"] = open_any(run["ref_image"])
-                    img = self.images[run["image"]]
-                    ref = self.images.get(run["image"] + "|ref")
-                    viz.cutout_png(img.data, y, x, path, half=half, ref=None if ref is None else ref.data,
-                                   mode=mode, lo_pct=lo, hi_pct=hi)
-            except Exception:
-                return None
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                return f.read()
+        run = self.runs.get(run_key)
+        if not run:
+            return viz.message_png("unknown run")
+        kw = dict(half=half, mode=mode, lo_pct=lo, hi_pct=hi)
+        try:
+            if not run.get("ref_image") and half <= self.STAMP_HALF:
+                from .store import load_stamp
+                with self.db() as d:
+                    st = load_stamp(d, run_key, y, x)
+                if st is not None:
+                    a, y0, x0 = st
+                    viz.cutout_png(a, y - y0, x - x0, path, **kw)
+                    return self._read(path)
+            img, ref = self._open(run)
+            if img is not None:
+                with self.img_lock:
+                    viz.cutout_png(img.data, y, x, path, ref=None if ref is None else ref.data, **kw)
+                return self._read(path)
+        except Exception as e:
+            print(f"[review] cutout {run_key} y={y:.0f} x={x:.0f}: {type(e).__name__}: {e}")
+        png = self._scan_png(run, y, x)
+        if png is not None:
+            return png
+        return viz.message_png("image not available", self.open_errors.get(run["image"], "")[:60])
+
+    STAMP_HALF = 48
+    RETRY_S = 600
+
+    @staticmethod
+    def _read(path):
         with open(path, "rb") as f:
             return f.read()
+
+    def _open(self, run):
+        """Open (and keep open: at most 2) the run's image, or (None, None).
+        A failed open is not retried for 10 minutes, so a missing file or an
+        offline Pi does not stall every card."""
+        from .io import open_any
+        key = run["image"]
+        with self.img_lock:
+            if key in self.images:
+                return self.images[key], self.images.get(key + "|ref")
+            if time.time() - self.failed.get(key, 0) < self.RETRY_S:
+                return None, None
+            try:
+                print(f"[review] opening {key} (a streamed Roman image is read from MAST again, "
+                      f"this can take a minute)")
+                img = open_any(key)
+                ref = open_any(run["ref_image"]) if run.get("ref_image") else None
+            except Exception as e:
+                self.failed[key] = time.time()
+                self.open_errors[key] = f"{type(e).__name__}: {e}"
+                print(f"[review] cannot open {key}: {self.open_errors[key]}")
+                return None, None
+            while len(self.images) >= 4:        # 2 images (+ refs)
+                self.images.pop(next(iter(self.images))).close()
+            self.images[key] = img
+            if ref is not None:
+                self.images[key + "|ref"] = ref
+            return img, ref
+
+    def _scan_png(self, run, y, x):
+        """The fixed-stretch PNG the scan saved for its top candidates."""
+        with self.db() as d:
+            r = d.execute("SELECT cutout FROM objects WHERE run_key=? AND abs(y-?)<0.05 AND abs(x-?)<0.05",
+                          (run["run_key"], y, x)).fetchone()
+        if not r or not r[0]:
+            return None
+        base = os.path.basename(str(run["image"])).split(".")[0]
+        import glob
+        for folder in (base, "diff_" + base, os.path.join("*", base)):   # scan/mast, diff, auto (p<program>/)
+            for p in glob.glob(os.path.join(glob.escape(self.outdir), folder, "cutouts", glob.escape(r[0]))):
+                return self._read(p)
+        return None
 
 
 def serve(results_dir, host="0.0.0.0", port=8765, db_name="astroeye.sqlite"):
@@ -222,8 +284,6 @@ def serve(results_dir, host="0.0.0.0", port=8765, db_name="astroeye.sqlite"):
                 png = rv.cutout(q.get("run", ""), float(q.get("y", 0)), float(q.get("x", 0)),
                                 q.get("st", "asinh"), float(q.get("lo", 5)), float(q.get("hi", 99.7)),
                                 int(q.get("zm", 48)))
-                if png is None:
-                    return self._send(404, b"no cutout", "text/plain")
                 return self._send(200, png, "image/png")
             if u.path == "/api/export":
                 buf = io.StringIO()

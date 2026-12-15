@@ -56,3 +56,15 @@ def save_overview(small, path, factor, marks=()):
         d.ellipse([xx - 7, yy - 7, xx + 7, yy + 7], outline=(255, 60, 60), width=2)
         d.text((xx + 8, yy - 8), str(rank), fill=(255, 220, 0))
     im.transpose(PILImage.FLIP_TOP_BOTTOM).save(path)
+
+
+def message_png(*lines, size=288):
+    """A dark tile with a short message, shown instead of a broken image."""
+    import io as _io
+    im = PILImage.new("L", (size, size // 2), 24)
+    d = ImageDraw.Draw(im)
+    for k, t in enumerate(l for l in lines if l):
+        d.text((10, 10 + 16 * k), t, fill=200)
+    buf = _io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
