@@ -96,6 +96,12 @@ def main(argv=None):
         t = guard.cpu_temp_c()
         print(f"CPU temp: {f'{t:.1f} C' if t is not None else 'not available on this system'}   "
               f"RAM available: {guard.mem_available_mb():.0f} MB   mode: {__import__('astroeye.pipeline').pipeline.mp_mode()}")
+        free, total, level = guard.disk(".")
+        if free is not None:
+            print(f"SD card: {free:.1f} GB free of {total:.0f} GB ({level})")
+        msg = guard.disk_message(".")
+        if msg:
+            print("WARNING: " + msg)
         return 0
     if a.cmd == "auto":
         from .auto import Auto, MastArchive, parse_programs

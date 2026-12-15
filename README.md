@@ -147,6 +147,8 @@ python -m astroeye auto results --show     # what's queued / done / failed
 - Only during the day, with breaks: `python -m astroeye auto results --hours 8-19 --work-min 50 --rest-min 10`
   works 08:00-19:00 by the Pi's clock, in cycles of 50 min on and 10 min off, and pauses
   overnight. It picks up where it stopped; the image being analysed is always finished first.
+- SD card space: `python -m astroeye status` shows how much is free. Below 5 GB (or 10 %) free, the
+  review page shows a red warning and autonomous mode logs one; below 1 GB it pauses until space is freed.
 - To run it at boot as a background service, plus the review page always on:
   see [deploy/](deploy/) (`sudo systemctl enable --now astroeye-auto astroeye-review`).
 

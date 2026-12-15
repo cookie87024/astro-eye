@@ -34,6 +34,38 @@ def mem_available_mb():
     return None
 
 
+WARN_GB, STOP_GB = 5.0, 1.0   # SD card: warn below 5 GB free, stop writing below 1 GB
+
+
+def disk(path="."):
+    """(free GB, total GB, level) for the drive holding path.
+    level: 'ok', 'low' (< 5 GB or < 10 % free) or 'full' (< 1 GB: stop adding results)."""
+    import shutil
+    try:
+        u = shutil.disk_usage(path if os.path.exists(path) else ".")
+    except OSError:
+        return None, None, "ok"
+    free, total = u.free / 1e9, u.total / 1e9
+    if free < STOP_GB:
+        return free, total, "full"
+    if free < WARN_GB or free < 0.10 * total:
+        return free, total, "low"
+    return free, total, "ok"
+
+
+def disk_message(path="."):
+    """One line for a person, or '' when there is plenty of space."""
+    free, total, level = disk(path)
+    if level == "ok":
+        return ""
+    used = os.path.abspath(path)
+    if level == "full":
+        return (f"SD card full: {free:.1f} GB free of {total:.0f} GB. Autonomous mode is paused. "
+                f"Free space (e.g. move old results or review_cutouts out of {used}).")
+    return (f"SD card getting full: {free:.1f} GB free of {total:.0f} GB. "
+            f"Consider moving old results out of {used} or using a USB SSD.")
+
+
 def rss_mb():
     """Resident memory of this process in MB."""
     if not os.path.exists("/proc/self/status"):   # Windows / macOS

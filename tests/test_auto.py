@@ -104,3 +104,24 @@ def test_schedule_hours_and_breaks():
     assert Schedule().wait_s(at(3))[0] == 0         # no schedule: always on
     night = Schedule("22-6")
     assert night.wait_s(at(23))[0] == 0 and night.wait_s(at(5))[0] == 0 and night.wait_s(at(12))[0] > 0
+
+
+def test_full_disk_pauses_autonomous_mode(tmp_path, monkeypatch):
+    from astroeye import auto as A, guard
+    monkeypatch.setattr(guard, "disk", lambda p=".": (0.5, 32.0, "full"))
+    logs, slept = [], []
+
+    class Stop(Exception):
+        pass
+
+    def sleep(s):
+        slept.append(s)
+        raise Stop
+
+    a = A.Auto(str(tmp_path), None, [1059], log=logs.append, sleep=sleep)
+    a.step = lambda: (_ for _ in ()).throw(AssertionError("must not work when the disk is full"))
+    try:
+        a.run_forever()
+    except Stop:
+        pass
+    assert slept == [600] and any("SD card full" in m for m in logs)

@@ -302,6 +302,14 @@ class Auto:
                              f"{time.strftime('%H:%M', time.localtime(self.clock() + wait))}")
                     self.sleep(wait)
                     continue
+            from . import guard
+            msg = guard.disk_message(self.results)
+            if msg and msg != getattr(self, "_disk_msg", ""):
+                self.log(f"[auto] WARNING: {msg}")
+            self._disk_msg = msg
+            if guard.disk(self.results)[2] == "full":
+                self.sleep(600)          # check again in 10 min; nothing is lost
+                continue
             if not self.step():
                 wait = float(self._get("last_check", 0)) + self.check_s - self.clock()
                 self.log(f"[auto] all caught up; next MAST check in {wait / 3600:.1f} h")
